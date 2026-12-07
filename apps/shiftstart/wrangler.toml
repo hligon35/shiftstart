@@ -1,0 +1,27 @@
+name = "shiftstart-preview"
+main = "worker.js"
+compatibility_date = "2026-11-01"
+workers_dev = true
+preview_urls = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "shiftstart_db"
+database_id = "REPLACE_WITH_NEW_D1_DATABASE_ID"
+migrations_dir = "migrations"
+
+[vars]
+ADP_MODE = "simulated"
+APP_ENV = "preview"
+EMAIL_ENABLED = "false"
+CLOCK_TESTING_ENABLED = "true"
+CLOCK_AUTH_MODE = "password"
+PREVIEW_DISABLE_GEOFENCE = "true"
+
+[triggers]
+crons = ["*/10 * * * *"]
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+run_worker_first = ["/api/*"]

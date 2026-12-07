@@ -1,0 +1,16 @@
+{
+  "name": "shiftstart-worker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "db:local": "wrangler d1 migrations apply shiftstart_db --local --config wrangler.toml",
+    "deploy": "wrangler deploy --config wrangler.toml",
+    "db:remote": "wrangler d1 migrations apply shiftstart_db --remote --config wrangler.toml",
+    "deploy:preview": "wrangler deploy --config wrangler.toml",
+    "test": "node scripts/verify.mjs"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  }
+}

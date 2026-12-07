@@ -1,0 +1,896 @@
+const $=id=>document.getElementById(id);let me=null,assignedSite=null,managedSites=[];let busy=false;let testLocationBypass=false;let refreshing=null;let lastRefreshAt=0;
+let refreshAfterPunch=false;
+const signInErrors=new Set(['ACCESS_LOGIN_REQUIRED','ACCESS_TOKEN_NOT_FORWARDED','ACCESS_TOKEN_INVALID_OR_EXPIRED','SIGN_IN_REQUIRED']);
+const notificationToggle=$('notifications-toggle');
+const notificationPanel=$('notifications-panel');
+const alertsList=$('notifications-list');
+const localAlerts=[];
+const statusAlerts=new Map();
+const pendingDeletions=new Map();
+let nextAlertId=0;
+let notificationRevision=0;
+let serverAlerts=[];
+let swipe=null;
+const clean=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function setUnread(unread){
+ notificationToggle.toggleAttribute('data-unread',unread);
+ notificationToggle.setAttribute('aria-label',unread?'Alerts, new messages':'Alerts');
+}
+function renderAlerts(){
+ swipe=null;
+ const alerts=[...localAlerts,...statusAlerts.values(),...serverAlerts].filter(alert=>!alert.dismissed).sort((a,b)=>b.receivedAt-a.receivedAt);
+ alertsList.innerHTML=alerts.length?alerts.map(({id,title,message,type,receivedAt})=>
+  '<div class="alert-swipe" data-alert-id="'+clean(id)+'"><span class="alert-swipe-action" aria-hidden="true">Delete</span>'+
+  '<div class="alert-entry '+type+'"><div><strong>'+clean(title)+'</strong><p>'+clean(message)+'</p>'+
+  '<time datetime="'+receivedAt.toISOString()+'">'+clean(receivedAt.toLocaleString())+'</time></div>'+
+  '<button class="alert-delete" type="button" aria-label="Delete alert: '+clean(title)+'"'+(pendingDeletions.has(id)?' disabled':'')+'>'+
+  '<span class="material-symbols-rounded" aria-hidden="true">close</span></button></div></div>'
+ ).join(''):'<p class="hint">No alerts.</p>';
+}
+function announceAlert(message){
+ $('notice').textContent=message;
+ if(notificationPanel.hidden)setUnread(true);
+ renderAlerts();
+}
+function note(message,type='info'){
+ const title={info:'Update',success:'Success',error:'Error'}[type];
+ localAlerts.unshift({id:'local:'+nextAlertId++,title,message,type,receivedAt:new Date()});
+ if(localAlerts.length>30)localAlerts.pop();
+ announceAlert(message);
+}
+function setStatusAlert(key,title,message,type='warning'){
+ if(!message){
+  if(statusAlerts.delete(key))renderAlerts();
+ }else if(statusAlerts.get(key)?.message!==message){
+  statusAlerts.set(key,{id:'status:'+key,title,message,type,receivedAt:new Date()});
+  announceAlert(message);
+ }
+}
+async function api(path,options={}){
+ // Access may redirect an expired API session to a cross-origin login page. Open
+ // login as a document navigation so it can set cookies in this browser session.
+ const res=await fetch('/api'+path,{...options,cache:'no-store',credentials:'same-origin',redirect:'manual',headers:{'content-type':'application/json','x-requested-with':'XMLHttpRequest',...options.headers}});
+ if(res.type==='opaqueredirect'||res.redirected||(res.status>=300&&res.status<400))throw Error('ACCESS_LOGIN_REQUIRED');
+ if(res.status===401&&!res.headers.get('content-type')?.includes('application/json'))throw Error('ACCESS_LOGIN_REQUIRED');
+ if(res.status===403&&!res.headers.get('content-type')?.includes('application/json'))throw Error('ACCESS_POLICY_DENIED');
+ let json;try{json=await res.json()}catch{throw Error('Invalid server response')}
+ if(!res.ok)throw Object.assign(Error(json.error||'Request failed'),{status:res.status});
+ return json;
+}
+function fillOptions(select,items,label,placeholder){
+ const previous=select.value;
+ select.replaceChildren(new Option(placeholder,''),...items.map(item=>new Option(item[label],item.id)));
+ if(items.some(item=>item.id===previous))select.value=previous;
+}
+function showManagedSite(){
+ const site=managedSites.find(item=>item.id===$('managed-site').value);
+ $('site-name').value=site?.name??'';
+ $('latitude').value=site?.latitude??'';
+ $('longitude').value=site?.longitude??'';
+ $('radius').value=site?.radius_feet??500;
+ $('radius-output').textContent=$('radius').value+' feet';
+ $('geofence-enabled').checked=Boolean(site?.geofence_enabled);
+}
+async function loadSites(){
+ const account=me;
+ const {sites}=await api('/sites');
+ if(me!==account)return;
+ assignedSite=sites[0]??null;
+ $('site').textContent=assignedSite?.name??'No worksite assigned';
+}
+async function loadManagedSites(){
+ const account=me;
+ const {sites}=await api('/admin/sites');
+ if(me!==account)return;
+ managedSites=sites;
+ fillOptions($('managed-site'),sites,'name','Choose a worksite');
+ fillOptions($('worksite-assignment'),sites,'name','Choose a worksite');
+ showManagedSite();
+}
+function getLocation(){
+ return new Promise((resolve,reject)=>{
+  if(!navigator.geolocation)return reject(Error('This device does not support location verification.'));
+  navigator.geolocation.getCurrentPosition(p=>resolve({latitude:p.coords.latitude,longitude:p.coords.longitude,accuracyMeters:p.coords.accuracy,capturedAt:p.timestamp}),e=>reject(Error(e.code===1?'Location permission is required. Enable location access and retry.':'Could not verify a current location. Move into open space and retry.')),{enableHighAccuracy:true,maximumAge:0,timeout:15000});
+ });
+}
+const PUNCH_ACTIONS={
+ IN:{label:'Clock In',icon:'login'},
+ OUT:{label:'Clock Out',icon:'logout'},
+ LUNCH_START:{label:'Start Lunch',icon:'restaurant'},
+ LUNCH_END:{label:'End Lunch',icon:'restaurant_menu'},
+ PAID_BREAK_START:{label:'Start Paid Break',icon:'coffee'},
+ PAID_BREAK_END:{label:'End Paid Break',icon:'free_breakfast'}
+};
+let pendingPunchAction=null;
+let dialogRestoreFocus=null;
+function closePunchDialog(){
+ $('punch-dialog').hidden=true;
+ pendingPunchAction=null;
+ if(dialogRestoreFocus?.isConnected)dialogRestoreFocus.focus();
+ dialogRestoreFocus=null;
+}
+function showPunchDialog({title,message,icon='error',confirmAction=null}){
+ dialogRestoreFocus=document.activeElement;
+ pendingPunchAction=confirmAction;
+ $('punch-dialog-title').textContent=title;
+ $('punch-dialog-message').textContent=message;
+ $('punch-dialog-icon').textContent=icon;
+ $('punch-dialog-confirm').hidden=!confirmAction;
+ $('punch-dialog-cancel').textContent=confirmAction?'Cancel':'Close';
+ $('punch-dialog').hidden=false;
+ $('punch-dialog-card').focus();
+}
+$('punch-dialog-cancel').addEventListener('click',closePunchDialog);
+$('punch-dialog-confirm').addEventListener('click',()=>{
+ const action=pendingPunchAction;
+ closePunchDialog();
+ if(action)punch(action);
+});
+$('punch-dialog').addEventListener('keydown',event=>{
+ if(event.key==='Escape'){event.preventDefault();closePunchDialog()}
+ if(event.key==='Tab'){
+  const actions=[...$('punch-dialog').querySelectorAll('button:not([hidden])')];
+  if(event.shiftKey&&document.activeElement===actions[0]){event.preventDefault();actions.at(-1).focus()}
+  else if(!event.shiftKey&&document.activeElement===actions.at(-1)){event.preventDefault();actions[0].focus()}
+ }
+});
+async function requestPunch(type){
+ if(busy||!me)return;
+ if(!assignedSite){
+  const message='No worksite is assigned to your account. Contact the owner.';
+  note(message,'error');
+  return showPunchDialog({title:'Worksite unavailable',message});
+ }
+ const action=PUNCH_ACTIONS[type];
+ if(!action)return;
+ const account=me;
+ try{
+  const {events}=await api('/attendance/events');
+  if(me!==account)return;
+  const last=events?.[0]?.event_type??null;
+  const active=last!==null&&last!=='OUT';
+  const error=(
+   (type==='IN'&&active)?'You are already clocked in.':
+   (type==='OUT'&&!active)?'You must clock in before clocking out.':
+   ((type==='LUNCH_START'||type==='PAID_BREAK_START')&&!active)?'You must clock in before starting lunch or a paid break.':
+   (type==='LUNCH_START'&&last==='LUNCH_START')?'You are already on lunch.':
+   (type==='LUNCH_END'&&last!=='LUNCH_START')?'You must start lunch before ending it.':
+   (type==='PAID_BREAK_START'&&last==='PAID_BREAK_START')?'You are already on a paid break.':
+   (type==='PAID_BREAK_END'&&last!=='PAID_BREAK_START')?'You must start a paid break before ending it.':
+   ((type==='LUNCH_START'&&last==='PAID_BREAK_START')||(type==='PAID_BREAK_START'&&last==='LUNCH_START'))?'End your current break before starting another.':null
+  );
+  if(error)return showPunchDialog({title:'Punch not allowed',message:error});
+  showPunchDialog({title:'Confirm '+action.label,message:'Are you sure you want to '+action.label.toLowerCase()+' now?',icon:action.icon,confirmAction:type});
+ }catch(error){
+  if(me!==account)return;
+  if(signInErrors.has(error.message)||error.message==='ACCOUNT_NOT_PROVISIONED')showAccountError(error);
+  else showPunchDialog({title:'Could not check status',message:'Unable to verify your attendance status. Please retry.'});
+ }
+}
+const punchIntents=new Map();
+const punchKey=(employeeId,siteId,type)=>'irm-clock-punch:'+JSON.stringify([employeeId,siteId,type]);
+function rememberPunch(key,id){
+ if(id)punchIntents.set(key,id);else punchIntents.delete(key);
+ try{if(id)sessionStorage.setItem(key,id);else sessionStorage.removeItem(key)}catch{}
+}
+function knownPunchRequestId(key){
+ let id=punchIntents.get(key);
+ try{id||=sessionStorage.getItem(key)}catch{}
+ return id;
+}
+function punchRequestId(key){
+ const id=knownPunchRequestId(key)||crypto.randomUUID();
+ rememberPunch(key,id);
+ return id;
+}
+async function punch(type){
+ if(busy)return;const site=assignedSite;if(!site)return showPunchDialog({title:'Worksite unavailable',message:'No worksite is assigned to your account. Contact the owner.'});
+ busy=true;document.querySelectorAll('[data-attendance]').forEach(b=>b.disabled=true);
+ const account=me;
+ const key=punchKey(account.id,site.id,type);
+ const requestId=punchRequestId(key);
+ try{
+  note('Submitting '+type.toLowerCase().replaceAll('_',' ')+'…');
+  const location=site.geofence_enabled&&!testLocationBypass?await getLocation():null;
+  const {event:p}=await api('/attendance/events',{method:'POST',body:JSON.stringify({type,worksiteId:site.id,requestId,location})});
+  if(!['PENDING','UNKNOWN'].includes(p.provider_state))rememberPunch(key,null);
+  if(me!==account)return;
+  note(p.provider_state==='CONFIRMED'?'Punch confirmed by the connected provider.':p.provider_state==='SIMULATED'?'Attendance event saved in SIMULATION. Not sent to ADP.':'Punch status: '+p.provider_state+'. '+(p.provider_message||'Check status before retrying.'),p.provider_state==='UNKNOWN'?'error':'success');
+  await attendanceHistory();
+ }catch(e){
+  if(e.status>=400&&e.status<500)rememberPunch(key,null);
+  if(me!==account)return;
+  if(signInErrors.has(e.message)||e.message==='ACCOUNT_NOT_PROVISIONED')showAccountError(e);
+  else if(e.message==='INVALID_PUNCH_SEQUENCE')showPunchDialog({title:'Punch not allowed',message:'Your attendance status changed. Refresh and try a valid punch.'});
+  else note(e.message,'error');
+ }finally{
+  busy=false;
+  document.querySelectorAll('[data-attendance]').forEach(b=>b.disabled=false);
+  if(refreshAfterPunch){refreshAfterPunch=false;refreshAccount()}
+ }
+}
+function clearAccountDetails(){
+ if(!$('punch-dialog').hidden)closePunchDialog();
+ $('greeting-name').textContent='User!';
+ assignedSite=null;managedSites=[];testLocationBypass=false;
+ $('site').textContent='No worksite assigned';
+ for(const id of ['managed-site','worksite-employee','worksite-assignment','employee-name','attendance-history','my-corrections','correction-list','employee-list','timecard-summary'])$(id).replaceChildren();
+ localAlerts.length=0;serverAlerts=[];statusAlerts.clear();
+ pendingDeletions.clear();notificationRevision++;
+ $('notice').textContent='';
+ setUnread(false);renderAlerts();
+ $('timecard-summary').hidden=true;
+ $('timecard-day-panel').hidden=true;
+ $('timecard-days').replaceChildren();
+ $('correction-shift-field').hidden=true;
+ $('correction-shift').replaceChildren();
+ $('attendance-report-rows').replaceChildren();
+ $('attendance-report-status').textContent='';
+ reportFilter='';
+ $('attendance-report').open=false;
+ $('email-preferences').open=false;
+ $('attendance-email').disabled=true;
+ $('attendance-delivery-status').hidden=true;
+ $('attendance-delivery-status').textContent='';
+ lockOffline();
+ for(const form of $('app').querySelectorAll('form'))form.reset();
+}
+function showAccountError(error){
+ const code=error.message;
+ const signIn=signInErrors.has(code);
+ const unprovisioned=code==='ACCOUNT_NOT_PROVISIONED';
+ me=null;
+ $('app').hidden=true;
+ $('settings-toggle').hidden=true;
+ $('account-status').hidden=false;
+ $('notifications-refresh').hidden=true;
+ closeNotifications();
+ $('admin').hidden=true;
+ $('supervisor-panel').hidden=true;
+ $('attendance-report-panel').hidden=true;
+ clearAccountDetails();
+ $('sign-in').hidden=!signIn;
+ $('retry-account').hidden=false;
+ $('connection').textContent=signIn?'Sign in required':unprovisioned?'Account inactive':'Connection unavailable';
+ const message={
+  ACCESS_LOGIN_REQUIRED:'Your Cloudflare Access session needs to be renewed. Open sign-in to continue.',
+  ACCESS_TOKEN_NOT_FORWARDED:'Your secure sign-in has not reached Time Clock. Select Open sign-in. If you return here without a login prompt, ask your administrator to protect this exact website address and its API with Cloudflare Access.',
+  ACCESS_TOKEN_INVALID_OR_EXPIRED:'The Worker could not verify the Cloudflare Access session. Open sign-in. If this repeats, ask your administrator to check the Access issuer and application audience.',
+  SIGN_IN_REQUIRED:window.shiftStartAuthMode==='password'?'Your session has ended. Open sign-in to continue.':'Open sign-in to connect to the Cloudflare Access session.',
+  ACCESS_POLICY_DENIED:'Access denied this request. Ask your administrator to check the Cloudflare Access policy for the Time Clock API.',
+  ACCOUNT_NOT_PROVISIONED:'Cloudflare Access sign-in succeeded. Ask your administrator to activate the Time Clock employee record for this identity.',
+  ACCESS_CONFIGURATION_REQUIRED:'The Time Clock Worker needs its Cloudflare Access issuer and application audience configured.',
+  ACCESS_VERIFICATION_UNAVAILABLE:'The Worker could not reach the Cloudflare Access signing keys. Retry the connection.'
+ }[code]||'Time Clock could not refresh your account. Retry the connection.';
+ $('account-heading').textContent=signIn?'Sign in to Time Clock':unprovisioned?'Your account needs activation':'Unable to connect';
+ $('account-message').textContent=message;
+ // Only display known diagnostic codes; never echo arbitrary server details.
+ const diagnostic=signIn||unprovisioned||['ACCESS_POLICY_DENIED','ACCESS_CONFIGURATION_REQUIRED','ACCESS_VERIFICATION_UNAVAILABLE'].includes(code)?code:'CONNECTION_FAILED';
+ $('account-code').textContent='Support code: '+diagnostic;
+ $('account-code').hidden=false;
+ note(message+' ('+diagnostic+')','error');
+ positionOfflineRequests();
+}
+async function refreshAccount(){
+ if(refreshing)return refreshing;
+ $('settings-toggle').hidden=!me;
+ $('account-status').setAttribute('aria-busy','true');
+ $('retry-account').disabled=true;
+ $('sign-in').disabled=true;
+ if(!me){
+  $('account-status').hidden=false;
+  $('account-heading').textContent='Connecting to your account';
+  $('account-message').textContent='Checking your secure sign-in. This may take a moment.';
+  $('account-code').hidden=true;
+ }
+ $('app').inert=true;
+ refreshing=(async()=>{
+  try{
+   const account=await api('/me');
+   if(me&&(me.id!==account.id||me.role!==account.role||me.canManageWorksites!==account.canManageWorksites)){
+    $('app').hidden=true;
+    clearAccountDetails();
+   }
+   me=account;
+   if(offlineVault&&offlineVault.employee!==account.id)lockOffline();
+   const profile=await api('/attendance/profile');
+   testLocationBypass=Boolean(profile.previewLocationBypass);
+   setStatusAlert('preview','Preview test',testLocationBypass?
+    'Location restrictions are disabled. All events are simulated and cannot be used for payroll.':'');
+   $('supervisor-panel').hidden=!['admin','supervisor'].includes(profile.role);
+   $('attendance-report-panel').hidden=$('supervisor-panel').hidden;
+   $('pay-rate-form').hidden=profile.previewRates===false;
+   const [worksites,...activity]=await Promise.allSettled([
+    loadSites(),attendanceHistory(),notifications(),corrections(),
+    ...(me.role==='admin'?[employees()]:[]),...(me.canManageWorksites?[loadManagedSites()]:[]),
+    ...($('timecard-summary').hidden?[]:[loadTimecard()])
+   ]);
+   const sessionFailure=activity.find(result=>result.status==='rejected'&&
+    (signInErrors.has(result.reason.message)||result.reason.message==='ACCOUNT_NOT_PROVISIONED'));
+   if(sessionFailure)throw sessionFailure.reason;
+   if(worksites.status==='rejected')throw worksites.reason;
+   $('employee-name').textContent=me.name;
+   $('greeting-name').textContent=(String(me.name||'').trim().split(/\s+/)[0]||'User')+'!';
+   updateGreeting();
+   $('mode').textContent=me.mode==='gateway'?'Payroll integration':'Simulation only';
+   $('admin').hidden=me.role!=='admin';
+   $('worksite-settings').hidden=!me.canManageWorksites;
+   $('notifications-refresh').hidden=false;
+   $('app').hidden=false;
+   $('settings-toggle').hidden=false;
+   $('account-status').hidden=true;
+   $('sign-in').hidden=true;
+   $('connection').textContent='Signed in';
+   lastRefreshAt=Date.now();
+   positionOfflineRequests();
+   if(offlineVault)syncOfflineDrafts().catch(error=>note(error.message,'error'));
+   const incomplete=activity.some(result=>result.status==='rejected');
+   $('retry-account').hidden=!incomplete;
+   if(incomplete){$('account-status').hidden=false;$('account-heading').textContent='Some details could not refresh';$('account-message').textContent='Your account is signed in. Retry to reload missing attendance details.';$('account-code').hidden=true;note('Signed in. Some attendance details could not refresh. Retry the connection.','error');return}
+  }catch(e){
+   showAccountError(e);
+  }
+ })();
+ try{await refreshing}finally{refreshing=null;$('app').inert=false;$('account-status').setAttribute('aria-busy','false');$('retry-account').disabled=false;$('sign-in').disabled=false}
+}
+function resumeClock(){
+ if(document.visibilityState==='hidden')return;
+ if(busy){refreshAfterPunch=true;return}
+ if(Date.now()-lastRefreshAt<1000)return;
+ refreshAccount();
+}
+$('sign-in').addEventListener('click',()=>window.location.reload());
+$('retry-account').addEventListener('click',()=>refreshAccount());
+window.addEventListener('shiftstart-resume',resumeClock);
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')resumeClock()});
+window.addEventListener('pageshow',event=>{if(event.persisted)resumeClock()});
+
+$('managed-site').addEventListener('change',showManagedSite);
+$('radius').addEventListener('input',()=>{$('radius-output').textContent=$('radius').value+' feet'});
+document.querySelectorAll('[data-attendance]').forEach(b=>b.addEventListener('click',()=>requestPunch(b.dataset.attendance)));
+$('site-form').addEventListener('submit',async e=>{
+ e.preventDefault();
+ const id=$('managed-site').value;
+ try{await api('/admin/sites',{method:'POST',body:JSON.stringify({id,name:$('site-name').value,latitude:Number($('latitude').value),longitude:Number($('longitude').value),radiusFeet:Number($('radius').value),geofenceEnabled:$('geofence-enabled').checked})});await Promise.all([loadSites(),loadManagedSites()]);note('Worksite settings saved. Future punch requests use the new geofence.','success')}catch(err){note(err.message,'error')}
+});
+$('worksite-assignment-form').addEventListener('submit',async e=>{
+ e.preventDefault();
+ const employeeId=$('worksite-employee').value,worksiteId=$('worksite-assignment').value;
+ try{
+  await api('/admin/assignments',{method:'PUT',body:JSON.stringify({employeeId,worksiteId})});
+  if(employeeId===me?.id)await loadSites();
+  e.target.reset();
+  note('Assigned worksite updated.','success');
+ }catch(err){note(err.message,'error')}
+});
+
+async function attendanceHistory(){
+ const account=me;
+ const {events}=await api('/attendance/events');
+ if(me!==account)return;
+ for(const event of events){
+  const key=punchKey(account.id,event.worksite_id,event.event_type);
+  if(event.client_request_id&&!['PENDING','UNKNOWN'].includes(event.provider_state)&&
+   knownPunchRequestId(key)===event.client_request_id)rememberPunch(key,null);
+ }
+ const history=$('attendance-history');
+ history.replaceChildren();
+ if(!events.length){history.innerHTML='<p class="hint">No attendance events recorded.</p>';return}
+ for(const event of events.slice(0,15)){
+  const row=document.createElement('div');
+  row.className='history-row';
+  row.innerHTML='<div><strong>'+clean(event.event_type.replaceAll('_',' '))+'</strong><small>'+
+   clean(new Date(event.occurred_at).toLocaleString())+'</small><small class="state">'+clean(event.provider_state)+'</small></div>';
+  if(['PENDING','UNKNOWN'].includes(event.provider_state)){
+   const check=document.createElement('button');
+   check.type='button';
+   check.textContent='Check status';
+   check.addEventListener('click',async()=>{
+    check.disabled=true;
+    try{
+     const {event:receipt}=await api('/attendance/events/'+encodeURIComponent(event.id)+'/status',{method:'POST'});
+     if(me!==account)return;
+     const key=punchKey(account.id,event.worksite_id,event.event_type);
+     if(!['PENDING','UNKNOWN'].includes(receipt.provider_state)&&knownPunchRequestId(key)===event.client_request_id)rememberPunch(key,null);
+     note(receipt.provider_message||receipt.provider_state);
+     await attendanceHistory();
+    }catch(error){if(me===account)note(error.message,'error')}
+    finally{check.disabled=false}
+   });
+   row.append(check);
+  }
+  history.append(row);
+ }
+}
+async function notifications(){
+ const account=me;
+ const revision=++notificationRevision;
+ const {items}=await api('/attendance/notifications');
+ if(me!==account||revision!==notificationRevision)return;
+ const previous=new Set(serverAlerts.map(alert=>alert.id));
+ serverAlerts=items.slice(0,20).map(item=>{
+  const timestamp=item.created_at.replace(' ','T');
+  const receivedAt=new Date(/(?:Z|[+-]\d\d:\d\d)$/i.test(timestamp)?timestamp:timestamp+'Z');
+  return {id:'server:'+item.id,notificationId:item.id,title:item.event_kind,message:item.detail,type:'info',receivedAt};
+ }).filter(alert=>Number.isFinite(alert.receivedAt.getTime()));
+ if(serverAlerts.some(alert=>!previous.has(alert.id))&&notificationPanel.hidden)setUnread(true);
+ renderAlerts();
+}
+async function deleteAlert(id,restoreFocus){
+ const serverAlert=serverAlerts.find(alert=>alert.id===id);
+ if(serverAlert){
+  if(pendingDeletions.has(id))return;
+  const deletion=Symbol();
+  pendingDeletions.set(id,deletion);
+  renderAlerts();
+  try{
+   await api('/attendance/notifications/'+encodeURIComponent(serverAlert.notificationId),{method:'DELETE'});
+   if(pendingDeletions.get(id)!==deletion)return;
+   notificationRevision++;
+   serverAlerts=serverAlerts.filter(alert=>alert.id!==id);
+  }catch(error){
+   if(pendingDeletions.get(id)!==deletion)return;
+   note(error.message,'error');
+  }
+  pendingDeletions.delete(id);
+ }else{
+  const index=localAlerts.findIndex(alert=>alert.id===id);
+  if(index!==-1)localAlerts.splice(index,1);
+  for(const alert of statusAlerts.values())if(alert.id===id)alert.dismissed=true;
+ }
+ renderAlerts();
+ if(restoreFocus&&!notificationPanel.hidden)(alertsList.querySelector('.alert-delete')??notificationToggle).focus();
+}
+
+alertsList.addEventListener('click',event=>{
+ const button=event.target.closest('.alert-delete');
+ if(button)deleteAlert(button.closest('.alert-swipe').dataset.alertId,event.detail===0);
+});
+alertsList.addEventListener('pointerdown',event=>{
+ const row=event.target.closest('.alert-swipe');
+ if(swipe||!row||!event.isPrimary||event.button!==0||event.target.closest('button'))return;
+ swipe={row,pointerId:event.pointerId,x:event.clientX,y:event.clientY};
+ row.setPointerCapture(event.pointerId);
+});
+alertsList.addEventListener('pointermove',event=>{
+ if(!swipe||swipe.pointerId!==event.pointerId)return;
+ const left=swipe.x-event.clientX,vertical=Math.abs(swipe.y-event.clientY);
+ if(!swipe.row.classList.contains('dragging')){
+  if(vertical>8&&vertical>=Math.abs(left)){finishSwipe(event,false);return}
+  if(left<=8||left<=vertical)return;
+  swipe.row.classList.add('dragging');
+ }
+ swipe.row.querySelector('.alert-entry').style.transform='translateX('+-Math.max(0,left)+'px)';
+});
+function finishSwipe(event,release){
+ if(!swipe||swipe.pointerId!==event.pointerId)return;
+ const {row,x,y}=swipe;
+ swipe=null;
+ const left=x-event.clientX;
+ const width=row.getBoundingClientRect().width;
+ const shouldDelete=release&&width>0&&left>Math.abs(y-event.clientY)&&left>width*.3;
+ row.classList.remove('dragging');
+ row.querySelector('.alert-entry').style.transform='';
+ if(shouldDelete)deleteAlert(row.dataset.alertId,false);
+}
+alertsList.addEventListener('pointerup',event=>finishSwipe(event,true));
+alertsList.addEventListener('pointercancel',event=>finishSwipe(event,false));
+alertsList.addEventListener('lostpointercapture',event=>finishSwipe(event,false));
+async function corrections(){
+ const {requests}=await api('/attendance/requests');const panel=$('correction-list');
+ if(!me)return;
+ const my=$('my-corrections');if(my)my.innerHTML=requests.filter(x=>x.employee_id===me.id).length?requests.filter(x=>x.employee_id===me.id).map(x=>'<div class="history-row"><div><strong>'+clean(x.event_type)+'</strong><small>'+clean(new Date(x.requested_at).toLocaleString())+'</small></div><span class="state">'+clean(x.status)+'</span></div>').join(''):'<p class="hint">No requests submitted.</p>';
+ if(!panel)return;
+ const review=me.role==='admin'||!$('supervisor-panel').hidden;
+ panel.innerHTML=requests.length?requests.map(x=>'<div class="history-row"><div><strong>'+clean(x.display_name)+' — '+clean(x.event_type)+'</strong><small>'+clean(new Date(x.requested_at).toLocaleString())+' · '+clean(x.status)+'</small><small>'+clean(x.reason)+'</small></div>'+(review&&x.status==='PENDING'?'<div><button data-review="'+clean(x.id)+'" data-decision="APPROVED">Approve</button><button data-review="'+clean(x.id)+'" data-decision="REJECTED">Reject</button></div>':'')+'</div>').join(''):'<p class="hint">No correction requests.</p>';
+ panel.querySelectorAll('[data-review]').forEach(button=>button.addEventListener('click',async()=>{
+  const reason=prompt('Required review reason (at least 5 characters):');if(reason===null)return;
+  if(reason.trim().length<5)return note('Enter a review reason with at least 5 characters.','error');
+  button.disabled=true;
+  try{await api('/attendance/review',{method:'POST',body:JSON.stringify({id:button.dataset.review,decision:button.dataset.decision,reason})});note('Correction review recorded; not submitted to payroll.','success');await Promise.all([corrections(),notifications()])}catch(e){note(e.message,'error')}finally{button.disabled=false}
+ }));
+}
+$('attendance-refresh').addEventListener('click',()=>Promise.all([attendanceHistory(),loadTimecard()]).catch(e=>note(e.message,'error')));
+$('notifications-refresh').addEventListener('click',()=>notifications().catch(e=>note(e.message,'error')));
+async function loadTimecard(){
+ const account=me;
+ const x=await api('/attendance/timecard');
+ if(me!==account)return;
+ $('pay-period-label').textContent=x.payPeriod.label;
+ $('payday-label').textContent='Scheduled payday: '+x.payPeriod.payday;
+ const hours=x.totals.paidHours.toFixed(2);
+ const lunch=(x.totals.unpaidLunchMinutes/60).toFixed(2);
+ const overtime=(x.estimates.overtimeMinutes/60).toFixed(2);
+ const summary=$('timecard-summary');summary.hidden=false;summary.replaceChildren();
+ const metrics=[['Paid hours',hours],['Unpaid lunch',lunch+' hr'],['Potential overtime',overtime+' hr']];
+ for(const [label,value] of metrics){
+  const card=document.createElement('div');card.className='metric';
+  const title=document.createElement('span');title.className='metric-label';title.textContent=label;
+  const amount=document.createElement('strong');amount.textContent=value;
+  card.append(title,amount);summary.append(card);
+ }
+ const days=$('timecard-days');
+ $('timecard-day-panel').hidden=!x.daily?.length;
+ days.replaceChildren();
+ if(x.daily?.length){
+  const workweekList=(x.weekly||[]).map(week=>'<li>Week of '+clean(dateTime(week.workweekFrom))+' · '+
+   clean(hoursLabel(week.paidMinutes))+' in this pay period</li>').join('');
+  days.innerHTML='<ul>'+workweekList+'</ul><ul>'+x.daily.map(day=>'<li>'+clean(day.date)+' · '+
+   clean(hoursLabel(day.paidMinutes))+' worked · '+clean(hoursLabel(day.unpaidLunchMinutes))+' lunch'+
+   (day.unpaidHoliday?' · Unpaid holiday':'')+'</li>').join('')+'</ul>';
+ }
+ setStatusAlert('incomplete-shift','Timecard',x.totals.incompleteShift?'An incomplete shift requires review.':'');
+}
+async function loadCorrectionShifts(){
+ const account=me;
+ const {schedules}=await api('/attendance/schedules');
+ if(me!==account)return;
+ const shift=$('correction-shift');
+ const selected=shift.value;
+ shift.replaceChildren(new Option('No related shift',''),...schedules.map(row=>
+  new Option(dateTime(row.start_at)+' – '+dateTime(row.end_at),row.id)));
+ if(schedules.some(row=>row.id===selected))shift.value=selected;
+ $('correction-shift-field').hidden=!schedules.length;
+}
+$('correction-form').addEventListener('submit',async e=>{
+ e.preventDefault();const site=assignedSite;if(!site)return note('No worksite assigned.','error');
+ const date=new Date($('correction-time').value);if(!Number.isFinite(date.getTime()))return note('Invalid correction date','error');
+ const payload={type:$('correction-type').value,worksiteId:site.id,requestedAt:date.toISOString(),reason:$('correction-reason').value,source:$('correction-gps').checked?'GPS_EXCEPTION':'ONLINE',requestId:crypto.randomUUID(),scheduleId:$('correction-shift').value||null};
+ try{await api('/attendance/requests',{method:'POST',body:JSON.stringify(payload)});e.target.reset();note('Correction submitted for supervisor review. No ADP punch was created.','success');await corrections()}catch(err){note(err.message,'error')}
+});
+$('schedule-form').addEventListener('submit',async e=>{
+ e.preventDefault();const start=new Date($('schedule-start').value),end=new Date($('schedule-end').value);
+ if(!Number.isFinite(start.getTime())||!Number.isFinite(end.getTime()))return note('Invalid schedule dates','error');
+ try{await api('/attendance/schedules',{method:'POST',body:JSON.stringify({employeeId:$('schedule-employee').value,startAt:start.toISOString(),endAt:end.toISOString()})});e.target.reset();note('Schedule recorded.','success')}catch(err){note(err.message,'error')}
+});
+
+async function employees(){
+ const account=me;
+ const {employees:items}=await api('/attendance/admin/employees');
+ if(me!==account)return;
+ if(me?.canManageWorksites)fillOptions($('worksite-employee'),items,'display_name','Choose an employee');
+ $('employee-list').innerHTML=items.length?items.map(x=>'<div class="history-row"><div><strong>'+clean(x.display_name)+'</strong><small>'+clean(x.email||'No email')+' · '+clean(x.id)+'</small></div><span class="state">'+(x.active?'Active':'Inactive')+(x.is_supervisor?' · Supervisor':'')+'</span></div>').join(''):'<p class="hint">No employee records.</p>';
+}
+$('employee-refresh').addEventListener('click',()=>employees().catch(e=>note(e.message,'error')));
+$('employee-form').addEventListener('submit',async e=>{
+ e.preventDefault();const site=assignedSite;if(!site)return note('No worksite assigned.','error');
+ try{const data=await api('/attendance/admin/employees',{method:'POST',body:JSON.stringify({name:$('employee-name-input').value,email:$('employee-email-input').value,role:$('employee-role-input').value,worksiteId:site.id})});e.target.reset();note('Employee staged INACTIVE ('+data.id+'). No invitation sent.','success');await employees()}catch(err){note(err.message,'error')}
+});
+$('assignment-form').addEventListener('submit',async e=>{
+ e.preventDefault();
+ try{await api('/attendance/admin/supervisor-assignment',{method:'POST',body:JSON.stringify({supervisorId:$('assignment-supervisor').value,employeeId:$('assignment-employee').value})});e.target.reset();note('Supervisor assignment saved.','success')}catch(err){note(err.message,'error')}
+});
+$('classification-form').addEventListener('submit',async e=>{
+ e.preventDefault();
+ try{await api('/attendance/admin/classification',{method:'POST',body:JSON.stringify({employeeId:$('classification-employee').value,classification:$('classification-type').value,effectiveAt:new Date().toISOString()})});note('Classification recorded with an effective date.','success')}catch(err){note(err.message,'error')}
+});
+$('pay-rate-form').addEventListener('submit',async e=>{
+ e.preventDefault();const cents=Math.round(Number($('rate-hourly').value)*100);
+ try{await api('/attendance/admin/rate',{method:'POST',body:JSON.stringify({employeeId:$('rate-employee').value,hourlyCents:cents,effectiveAt:new Date().toISOString()})});e.target.reset();note('Preview pay rate recorded with an effective date.','success')}catch(err){note(err.message,'error')}
+});
+
+function updateGreeting(){
+ const hour=new Date().getHours();
+ $('greeting-time').textContent=hour<12?'Good Morning,':hour<17?'Good Afternoon,':'Good Evening,';
+}
+function tick(){$('clock').textContent=new Date().toLocaleTimeString([],{hour:'numeric',minute:'2-digit',second:'2-digit'});updateGreeting()}
+const requestTabs=$('request-tabs');
+const requestTabButtons=[...requestTabs.querySelectorAll('[role="tab"]')];
+function selectRequestTab(selected){
+ for(const tab of requestTabButtons){
+  const active=tab===selected;
+  tab.setAttribute('aria-selected',String(active));
+  tab.tabIndex=active?0:-1;
+  $(tab.getAttribute('aria-controls')).hidden=!active;
+ }
+}
+for(const tab of requestTabButtons)tab.addEventListener('click',()=>selectRequestTab(tab));
+requestTabs.addEventListener('keydown',event=>{
+ const index=requestTabButtons.indexOf(event.target);
+ if(index===-1)return;
+ const last=requestTabButtons.length-1;
+ const target={
+  ArrowLeft:index===0?last:index-1,
+  ArrowRight:index===last?0:index+1,
+  Home:0,
+  End:last
+ }[event.key];
+ if(target===undefined)return;
+ event.preventDefault();
+ const tab=requestTabButtons[target];
+ selectRequestTab(tab);
+ tab.focus();
+});
+
+function closeNotifications(){
+ notificationPanel.hidden=true;
+ notificationToggle.setAttribute('aria-expanded','false');
+}
+notificationToggle.addEventListener('click',async()=>{
+ const opening=notificationPanel.hidden;
+ notificationPanel.hidden=!opening;
+ notificationToggle.setAttribute('aria-expanded',String(opening));
+ if(opening){
+  setUnread(false);
+  renderAlerts();
+  if(me)notifications().catch(e=>note(e.message,'error'));
+ }
+});
+document.addEventListener('click',event=>{
+ if(!notificationPanel.hidden&&!notificationPanel.contains(event.target)&&!notificationToggle.contains(event.target))closeNotifications();
+});
+document.addEventListener('keydown',event=>{if(event.key==='Escape')closeNotifications()});
+$('app').addEventListener('invalid',event=>{
+ const field=event.target;
+ event.preventDefault();
+ if(field!==field.form?.querySelector('input:invalid,select:invalid'))return;
+ const label=field.labels[0]?.textContent;
+ note(label?label+': '+field.validationMessage:field.validationMessage,'error');
+ field.focus();
+},true);
+const screens=['clock','recent','timecard','settings'];
+let currentScreen='clock',lastMainScreen='clock';
+function showScreen(name){
+ if(!screens.includes(name))return;
+ closeNotifications();
+ if(name==='settings'){
+  lastMainScreen=currentScreen==='settings'?lastMainScreen:currentScreen;
+ }else{lastMainScreen=name}
+ currentScreen=name;
+ screens.forEach(screen=>{$(screen+'-screen').hidden=screen!==name});
+ $('screen-title').textContent={clock:'Clock',recent:'Request',timecard:'Timecard',settings:'Settings'}[name];
+ $('settings-toggle').setAttribute('aria-expanded',String(name==='settings'));
+ $('settings-toggle').setAttribute('aria-label',name==='settings'?'Return to '+lastMainScreen:'Open settings');
+ document.querySelectorAll('[data-screen]').forEach(button=>{
+  const active=button.dataset.screen===name;
+  button.classList.toggle('active',active);
+  if(active)button.setAttribute('aria-current','page');else button.removeAttribute('aria-current');
+ });
+ if(name==='timecard'&&me&&!refreshing)loadTimecard().catch(e=>note(e.message,'error'));
+ if(name==='recent'&&me)loadCorrectionShifts().catch(e=>note(e.message,'error'));
+ window.scrollTo({top:0,behavior:'instant'});
+}
+$('settings-toggle').addEventListener('click',()=>showScreen(currentScreen==='settings'?lastMainScreen:'settings'));
+$('settings-refresh').addEventListener('click',()=>refreshAccount());
+$('access-sign-out').addEventListener('click',()=>{
+ showAccountError(Error('SIGN_IN_REQUIRED'));
+ if(window.shiftStartAuthMode==='password')api('/auth/logout',{method:'POST'}).then(()=>window.location.assign('./')).catch(()=>note('Could not sign out. Retry.','error'));
+ else window.location.assign('/cdn-cgi/access/logout');
+});
+document.querySelectorAll('[data-screen]').forEach(button=>button.addEventListener('click',()=>showScreen(button.dataset.screen)));
+
+const hoursLabel=minutes=>(minutes/60).toFixed(2)+' hr';
+const dateTime=value=>new Date(value).toLocaleString();
+let reportCursor=null;
+let reportVersion=0;
+let reportFilter='';
+async function loadAttendanceReport(employeeId,append=false){
+ const account=me;
+ const version=++reportVersion;
+ const query=new URLSearchParams(employeeId?{employeeId}:append?{after:reportCursor}:{});
+ if(!employeeId&&reportFilter)query.set('filter',reportFilter);
+ const report=await api('/attendance/report?'+query);
+ if(account!==me||version!==reportVersion)return;
+ const rows=$('attendance-report-rows');
+ if(!append)rows.replaceChildren();
+ $('attendance-report-status').textContent=report.payPeriod.label+' · Updated '+dateTime(report.asOf);
+ $('attendance-report-back').hidden=!employeeId;
+ $('attendance-report-more').hidden=!report.next;
+ reportCursor=report.next;
+ for(const employee of report.employees){
+  const row=document.createElement('section');
+  row.className='history-row report-row';
+  const latest=employee.latest;
+  row.innerHTML='<div><h3>'+clean(employee.name)+'</h3><small>'+
+   clean(latest?latest.status+' · '+dateTime(latest.at)+' · '+latest.providerState:'No recorded status')+
+   '</small><small>'+clean(hoursLabel(employee.paidMinutes)+' worked · '+hoursLabel(employee.plannedMinutes)+' scheduled')+
+   '</small><small>'+clean(employee.missedShifts+' missed shifts · '+employee.pendingCorrections+' pending corrections · '+employee.geofenceExceptions+' GPS exceptions')+
+   '</small><small>'+clean(hoursLabel(employee.workweek.paidMinutes)+' this workweek · '+hoursLabel(employee.workweek.overtimeMinutes)+' potential overtime')+'</small></div>';
+  if(!employeeId){
+   const button=document.createElement('button');
+   button.type='button';button.textContent='View attendance';
+   button.addEventListener('click',()=>loadAttendanceReport(employee.id).catch(error=>note(error.message,'error')));
+   row.append(button);
+  }else{
+   const detail=[
+    ['Schedules',employee.schedules.map(shift=>{
+     const difference=shift.arrivalDifferenceMinutes;
+     const arrival=difference===null?'':difference===0?' · On time':' · '+Math.abs(difference)+' min '+(difference<0?'early':'late');
+     return dateTime(shift.start_at)+' – '+dateTime(shift.end_at)+' · '+hoursLabel(shift.workedMinutes)+' worked'+
+      (shift.missed?' · Needs review':arrival);
+    })],
+    ['Attendance events',employee.events.map(event=>dateTime(event.occurred_at)+' · '+event.event_type.replaceAll('_',' ')+' · '+event.provider_state)],
+    ['Corrections',employee.corrections.map(request=>dateTime(request.requested_at)+' · '+request.event_type.replaceAll('_',' ')+' · '+request.source+' · '+request.status)],
+    ['GPS exceptions',employee.exceptions.map(exception=>dateTime(exception.at.replace(' ','T')+'Z')+
+     (exception.reason?' · '+exception.reason:'') )]
+   ];
+   for(const [title,items] of detail){
+    const group=document.createElement('section');
+    group.className='attendance-report-section';
+    group.innerHTML='<h3>'+clean(title)+'</h3>'+(items.length?
+     '<ul>'+items.map(item=>'<li>'+clean(item)+'</li>').join('')+'</ul>':'<p class="hint">No records.</p>');
+    row.append(group);
+   }
+  }
+  rows.append(row);
+ }
+ if(!report.employees.length&&!append)rows.textContent='No employees to report.';
+}
+$('attendance-report').addEventListener('toggle',()=>{
+ if($('attendance-report').open)loadAttendanceReport().catch(error=>note(error.message,'error'));
+});
+$('attendance-report-back').addEventListener('click',()=>loadAttendanceReport().catch(error=>note(error.message,'error')));
+$('attendance-report-more').addEventListener('click',()=>loadAttendanceReport(null,true).catch(error=>note(error.message,'error')));
+$('attendance-report-filter').addEventListener('submit',event=>{
+ event.preventDefault();
+ reportFilter=$('attendance-report-name').value.trim();
+ loadAttendanceReport().catch(error=>note(error.message,'error'));
+});
+
+$('email-preferences').addEventListener('toggle',async()=>{
+ if(!$('email-preferences').open||!me)return;
+ const account=me;
+ const input=$('attendance-email');
+ input.disabled=true;
+ try{
+  const preference=await api('/attendance/email-preference');
+  if(me!==account)return;
+  input.checked=preference.enabled;
+  input.disabled=false;
+  if(account.role==='admin'){
+   const {states}=await api('/attendance/admin/delivery');
+   if(me!==account)return;
+   const status=$('attendance-delivery-status');
+   status.textContent=states.map(row=>row.state.toLowerCase()+': '+row.count).join(' · ')||'No email delivery records.';
+   status.hidden=false;
+  }
+ }catch(error){if(me===account)note(error.message,'error')}
+});
+$('attendance-email').addEventListener('change',async event=>{
+ const input=event.target,account=me,enabled=input.checked;
+ input.disabled=true;
+ try{await api('/attendance/email-preference',{method:'PUT',body:JSON.stringify({enabled})})}
+ catch(error){if(me===account){input.checked=!enabled;note(error.message,'error')}}
+ finally{if(me===account)input.disabled=false}
+});
+
+let offlineVault=null;
+let offlineSync=null;
+let offlineModule;
+let offlineShellRefreshed=false;
+const offlineTools=()=>offlineModule??=import('./offline-vault.js');
+const offlineSupported='indexedDB' in window&&'serviceWorker' in navigator&&Boolean(crypto.subtle);
+function positionOfflineRequests(){
+ if(!offlineSupported)return;
+ const details=$('offline-requests'),shell=$('offline-shell');
+ const visible=Boolean(me)||navigator.onLine===false;
+ shell.hidden=Boolean(me)||!visible;
+ details.hidden=!visible;
+ if(me){
+  $('request-new-panel').append(details);
+  $('offline-id').value=me.id;
+  $('offline-id').readOnly=true;
+  if(!offlineShellRefreshed)navigator.serviceWorker.getRegistration().then(registration=>{
+   if(registration?.active){
+    offlineShellRefreshed=true;
+    registration.active.postMessage('refresh-shell');
+   }
+  }).catch(()=>{});
+ }else{
+  shell.append(details);
+  $('offline-id').value='';
+  $('offline-id').readOnly=false;
+  details.open=visible;
+ }
+}
+function lockOffline(){
+ offlineVault=null;
+ $('offline-passphrase').value='';
+ $('offline-form').reset();
+ $('offline-form').hidden=true;
+ $('offline-unlock').hidden=false;
+ $('offline-status').textContent='';
+ $('offline-drafts').replaceChildren();
+}
+async function renderOfflineDrafts(vault){
+ const drafts=await (await offlineTools()).queuedDrafts(vault);
+ if(offlineVault!==vault)return;
+ $('offline-sync').disabled=!me||me.id!==vault.employee||navigator.onLine===false||Boolean(offlineSync)||!drafts.length;
+ $('offline-status').textContent=drafts.length?drafts.length+' unsent correction request'+(drafts.length===1?'':'s')+'.':'No unsent requests.';
+ $('offline-drafts').replaceChildren(...drafts.map(draft=>{
+  const item=document.createElement('li');
+  const text=document.createElement('p');
+  text.textContent=draft.type.replaceAll('_',' ')+' · '+dateTime(draft.requestedAt)+' · Unsent';
+  const reason=document.createElement('p');
+  reason.textContent=draft.reason;
+  const discard=document.createElement('button');
+  discard.type='button';discard.textContent='Discard draft';discard.disabled=Boolean(offlineSync);
+  discard.addEventListener('click',async()=>{
+   if(offlineSync||offlineVault!==vault||!window.confirm('Discard this unsent correction?'))return;
+   try{
+    await (await offlineTools()).deleteDraft(vault,draft.requestId);
+    await renderOfflineDrafts(vault);
+   }catch(error){if(offlineVault===vault)note(error.message,'error')}
+  });
+  item.append(text,reason,discard);
+  return item;
+ }));
+}
+$('offline-unlock').addEventListener('submit',async event=>{
+ event.preventDefault();
+ const account=me,employee=account?.id||$('offline-id').value.trim();
+ const password=$('offline-passphrase'),passphrase=password.value;
+ password.value='';
+ const button=event.submitter||event.target.querySelector('button');
+ button.disabled=true;
+ try{
+  const tools=await offlineTools();
+  const vault=await tools.unlockVault(employee,passphrase,account&&assignedSite?.id);
+  if(me!==account)return;
+  offlineVault=vault;
+  $('offline-form').hidden=false;
+  $('offline-unlock').hidden=true;
+  await renderOfflineDrafts(vault);
+  if(account){
+   await navigator.serviceWorker.register('./offline-worker.js');
+   await syncOfflineDrafts();
+  }
+ }catch(error){if(me===account)note(error.message,'error')}
+ finally{button.disabled=false}
+});
+$('offline-form').addEventListener('submit',async event=>{
+ event.preventDefault();
+ const vault=offlineVault;
+ if(!vault)return;
+ const type=$('offline-event').value,at=new Date($('offline-time').value),reason=$('offline-reason').value.trim();
+ if(!Number.isFinite(at.getTime())||Math.abs(Date.now()-at.getTime())>31*86400000||reason.length<10){
+  note('Enter a local time within 31 days and a reason of at least 10 characters.','error');
+  return;
+ }
+ try{
+  const tools=await offlineTools();
+  await tools.queueDraft(vault,{type,requestedAt:at.toISOString(),reason,worksiteId:assignedSite?.id||vault.site,
+   employeeId:vault.employee,source:'OFFLINE',requestId:crypto.randomUUID()});
+  if(offlineVault!==vault)return;
+  event.target.reset();
+  await renderOfflineDrafts(vault);
+  await syncOfflineDrafts();
+ }catch(error){if(offlineVault===vault)note(error.message,'error')}
+});
+async function syncOfflineDrafts(){
+ const vault=offlineVault;
+ if(offlineSync||!me||vault?.employee!==me.id||navigator.onLine===false)return;
+ const account=me;
+ $('offline-sync').disabled=true;
+ offlineSync=(async()=>{
+  const tools=await offlineTools();
+  const records=await tools.queuedDrafts(vault);
+  let sent=0;
+  for(const draft of records){
+   if(offlineVault!==vault||me!==account)return;
+   try{
+    await api('/attendance/requests',{method:'POST',body:JSON.stringify(draft)});
+    await tools.deleteDraft(vault,draft.requestId);
+    sent++;
+   }catch(error){
+    if(offlineVault===vault&&me===account)note('Offline request remains unsent ('+error.message+').','error');
+    if(signInErrors.has(error.message)||error instanceof TypeError)break;
+   }
+  }
+  if(sent&&offlineVault===vault&&me===account){
+   note(sent+' saved correction request'+(sent===1?'':'s')+' submitted for review.','success');
+   await corrections();
+  }
+ })();
+ try{await offlineSync}finally{
+  offlineSync=null;
+  if(offlineVault===vault)await renderOfflineDrafts(vault);
+ }
+}
+$('offline-sync').addEventListener('click',()=>syncOfflineDrafts().catch(error=>note(error.message,'error')));
+$('offline-lock').addEventListener('click',lockOffline);
+window.addEventListener('pagehide',lockOffline);
+window.addEventListener('online',()=>refreshAccount());
+window.addEventListener('offline',()=>{$('offline-sync').disabled=true;positionOfflineRequests()});
+
+tick();setInterval(tick,1000);refreshAccount();

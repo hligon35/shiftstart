@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="theme-color" content="#10253c"><title>Shift Start</title><link rel="manifest" href="./manifest.webmanifest"><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:FILL@0..1&display=swap" rel="stylesheet"><link rel="stylesheet" href="./styles.css"></head>
+<body><main class="shell">
+<header class="app-header" hidden><button id="notifications-toggle" type="button" class="notifications-toggle" aria-label="Alerts" aria-expanded="false" aria-controls="notifications-panel"><span class="material-symbols-rounded" aria-hidden="true">notifications</span></button><h1 id="screen-title">Clock</h1><button id="settings-toggle" class="settings-toggle" type="button" aria-label="Open settings" aria-controls="settings-screen" aria-expanded="false"><span class="material-symbols-rounded" aria-hidden="true">settings</span></button></header>
+<aside id="notifications-panel" class="notifications-panel" hidden aria-labelledby="alerts-title">
+  <div class="heading"><h2 id="alerts-title">Alerts</h2><button id="notifications-refresh" type="button" class="icon-button" aria-label="Refresh alerts" hidden><span class="material-symbols-rounded" aria-hidden="true">refresh</span></button></div>
+  <div id="notifications-list" class="history"></div>
+</aside>
+<div id="notice" class="visually-hidden" role="status"></div>
+<div id="punch-dialog" class="punch-dialog" hidden>
+ <div class="punch-dialog-backdrop"></div>
+ <section id="punch-dialog-card" class="punch-dialog-card" role="dialog" aria-modal="true" aria-labelledby="punch-dialog-title" aria-describedby="punch-dialog-message" tabindex="-1">
+  <span id="punch-dialog-icon" class="material-symbols-rounded punch-dialog-symbol" aria-hidden="true">schedule</span>
+  <h2 id="punch-dialog-title">Confirm punch</h2>
+  <p id="punch-dialog-message"></p>
+  <div class="punch-dialog-actions">
+   <button id="punch-dialog-cancel" type="button">Cancel</button>
+   <button id="punch-dialog-confirm" type="button" class="primary">Confirm</button>
+  </div>
+ </section>
+</div>
+<section id="sample-login" class="account-status card" aria-labelledby="sample-login-heading">
+ <span class="material-symbols-rounded account-symbol" aria-hidden="true">schedule</span>
+ <p class="eyebrow">Shift Start</p>
+ <h2 id="sample-login-heading">Sign in to Time Clock</h2>
+ <p class="hint"></p>
+ <form id="demo-login">
+  <label for="demo-user">Username</label><input id="demo-user" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+  <label for="demo-password">Password</label><input id="demo-password" name="password" type="password" autocomplete="current-password" required>
+  <p id="demo-error" class="hint" role="alert"></p>
+  <p id="login-loading" class="hint" role="status">Preparing test sign-in…</p>
+  <div class="account-actions"><button id="demo-submit" class="primary" type="submit" disabled>Sign in</button><button id="login-retry" type="button" hidden>Retry loading</button></div>
+ </form>
+ <noscript><p>JavaScript is required to sign in. Enable it and reload this page.</p></noscript>
+</section>
+<section id="account-status" hidden class="account-status card" aria-labelledby="account-heading" aria-busy="true">
+ <span class="material-symbols-rounded account-symbol" aria-hidden="true">lock</span>
+ <p class="eyebrow">Shift Start</p>
+ <h2 id="account-heading">Connecting to your account</h2>
+ <p id="account-message">Checking your secure sign-in. This may take a moment.</p>
+ <p id="account-code" class="account-code" hidden></p>
+ <div class="account-actions"><button id="sign-in" type="button" class="primary" hidden>Open sign-in</button><button id="retry-account" type="button" hidden>Retry connection</button></div>
+ <span id="connection" hidden></span>
+</section>
+<section id="app" hidden>
+<section id="clock-screen" class="screen" aria-labelledby="screen-title"><div class="greeting"><p class="eyebrow" id="greeting-time">Good afternoon,</p><h2 id="greeting-name">User!</h2><span id="employee-name" hidden></span><span id="mode" hidden></span></div>
+<div class="card clock-card"><div class="worksite-label"><span class="hint">Assigned worksite</span><strong id="site">No worksite assigned</strong></div><div class="clock" id="clock"></div><div class="buttons"><button data-attendance="IN" class="primary"><span class="material-symbols-rounded" aria-hidden="true">login</span><span>Clock In</span></button><button data-attendance="OUT" class="primary danger"><span class="material-symbols-rounded" aria-hidden="true">logout</span><span>Clock Out</span></button><button data-attendance="LUNCH_START"><span class="material-symbols-rounded" aria-hidden="true">restaurant</span><span>Start Lunch</span></button><button data-attendance="LUNCH_END"><span class="material-symbols-rounded" aria-hidden="true">restaurant_menu</span><span>End Lunch</span></button><button data-attendance="PAID_BREAK_START"><span class="material-symbols-rounded" aria-hidden="true">coffee</span><span>Start Paid Break</span></button><button data-attendance="PAID_BREAK_END"><span class="material-symbols-rounded" aria-hidden="true">free_breakfast</span><span>End Paid Break</span></button></div></div>
+</section>
+<section id="recent-screen" class="screen" hidden aria-labelledby="screen-title">
+  <div id="request-tabs" class="request-tabs" role="tablist" aria-label="Requests">
+    <button id="request-new-tab" type="button" role="tab" aria-controls="request-new-panel" aria-selected="true">New</button>
+    <button id="request-history-tab" type="button" role="tab" aria-controls="request-history-panel" aria-selected="false" tabindex="-1">History</button>
+  </div>
+  <section id="request-new-panel" class="card" role="tabpanel" aria-labelledby="request-new-tab">
+    <h2>Request a missed-punch correction</h2>
+    <form id="correction-form">
+      <label for="correction-type">Event type</label>
+      <select id="correction-type">
+        <option value="IN">Clock In</option><option value="OUT">Clock Out</option>
+        <option value="LUNCH_START">Start Lunch</option><option value="LUNCH_END">End Lunch</option>
+        <option value="PAID_BREAK_START">Start Paid Break</option><option value="PAID_BREAK_END">End Paid Break</option>
+      </select>
+      <label for="correction-time">Actual local time</label>
+      <input id="correction-time" type="datetime-local" required>
+      <div id="correction-shift-field" hidden><label for="correction-shift">Related shift (optional)</label><select id="correction-shift"></select></div>
+      <label for="correction-reason">Reason (at least 10 characters)</label>
+      <input id="correction-reason" required minlength="10" maxlength="500" placeholder="Explain the missing punch">
+      <label class="check"><input type="checkbox" id="correction-gps"> GPS failure or approved off-site work</label>
+      <button class="primary" type="submit"><span class="material-symbols-rounded" aria-hidden="true">send</span><span>Submit for approval</span></button>
+    </form>
+  </section>
+  <section id="request-history-panel" class="card" role="tabpanel" aria-labelledby="request-history-tab" tabindex="0" hidden>
+    <h2>History</h2>
+    <div id="my-corrections" class="history"></div>
+  </section>
+</section>
+<section id="timecard-screen" class="screen" hidden><div class="screen-toolbar"><div><p class="eyebrow">CURRENT PAY PERIOD</p><h2 id="pay-period-label"></h2><p id="payday-label" class="hint"></p></div><button id="attendance-refresh" type="button" class="icon-button" title="Refresh attendance" aria-label="Refresh attendance"><span class="material-symbols-rounded" aria-hidden="true">refresh</span></button></div><section class="card timecard-card"><div id="timecard-summary" class="timecard-overview" aria-live="polite"></div><details class="settings-section" id="timecard-day-panel" hidden><summary>Daily and weekly totals</summary><div id="timecard-days"></div></details><div id="attendance-history" class="history"></div></section></section>
+<section id="settings-screen" class="screen" hidden><div class="card account-card"><div class="heading"><h2 class="icon-heading"><span class="material-symbols-rounded" aria-hidden="true">manage_accounts</span><span>Account preferences</span></h2><button id="settings-refresh" type="button" class="icon-button" title="Refresh account" aria-label="Refresh account"><span class="material-symbols-rounded" aria-hidden="true">refresh</span></button></div></div>
+<section class="card" id="attendance-report-panel" hidden>
+  <details id="attendance-report" class="settings-section">
+    <summary><span class="material-symbols-rounded" aria-hidden="true">assessment</span><span>Attendance report</span><span class="material-symbols-rounded" aria-hidden="true">expand_more</span></summary>
+    <div class="settings-fields">
+      <form id="attendance-report-filter">
+        <label for="attendance-report-name">Employee name</label>
+        <input id="attendance-report-name" type="search" maxlength="120">
+        <button type="submit">Filter report</button>
+      </form>
+      <p id="attendance-report-status" class="hint" aria-live="polite"></p>
+      <div id="attendance-report-rows" class="history"></div>
+      <button type="button" id="attendance-report-back" hidden>Back to employees</button>
+      <button type="button" id="attendance-report-more" hidden>More employees</button>
+    </div>
+  </details>
+</section>
+<section class="card">
+  <details id="email-preferences" class="settings-section">
+    <summary><span class="material-symbols-rounded" aria-hidden="true">mail</span><span>Email alerts</span><span class="material-symbols-rounded" aria-hidden="true">expand_more</span></summary>
+    <div class="settings-fields">
+      <label class="check"><input type="checkbox" id="attendance-email" disabled> Receive attendance email alerts</label>
+      <p id="attendance-delivery-status" class="hint" hidden></p>
+    </div>
+  </details>
+</section>
+<section class="card"><button type="button" id="access-sign-out">Sign out of Cloudflare Access</button></section>
+<section class="card" id="supervisor-panel" hidden><details class="settings-section"><summary><span class="material-symbols-rounded" aria-hidden="true">supervisor_account</span><span>Supervisor corrections</span><span class="material-symbols-rounded" aria-hidden="true">expand_more</span></summary><div class="settings-fields"><p class="hint">Review requests only for assigned employees. Approval does not certify payroll submission.</p><div id="correction-list" class="history"></div></div></details><details class="settings-section"><summary><span class="material-symbols-rounded" aria-hidden="true">calendar_month</span><span>Schedule assignment</span><span class="material-symbols-rounded" aria-hidden="true">expand_more</span></summary><div class="settings-fields"><form id="schedule-form"><label for="schedule-employee">Employee internal ID</label><input id="schedule-employee" required placeholder="Assigned employee ID"><label for="schedule-start">Start</label><input id="schedule-start" type="datetime-local" required><label for="schedule-end">End</label><input id="schedule-end" type="datetime-local" required><button class="primary" type="submit"><span class="material-symbols-rounded" aria-hidden="true">event_available</span><span>Add scheduled shift</span></button></form></div></details></section>
+<section class="card" id="admin" hidden><details id="worksite-settings" class="settings-section" hidden><summary><span class="material-symbols-rounded" aria-hidden="true">location_on</span><span>Worksite settings</span><span class="material-symbols-rounded" aria-hidden="true">expand_more</span></summary><div class="settings-fields"><p class="hint">Changes apply to subsequent punches. Obtain the facility's approved GPS coordinates before enabling live submissions.</p><form id="site-form"><label for="managed-site">Worksite</label><select id="managed-site" required></select><label for="site-name">Worksite name</label><input id="site-name" maxlength="120" required><div class="columns"><div><label for="latitude">Latitude</label><input id="latitude" type="number" step="any" min="-90" max="90" required></div><div><label for="longitude">Longitude</label><input id="longitude" type="number" step="any" min="-180" max="180" required></div></div><label for="radius">Allowed radius: <output id="radius-output">500 feet</output></label><input id="radius" type="range" min="100" max="2000" step="50" value="500"><label class="check"><input id="geofence-enabled" type="checkbox" checked> Require geofence verification</label><button class="primary" type="submit"><span class="material-symbols-rounded" aria-hidden="true">save</span><span>Save worksite settings</span></button></form>
+<form id="worksite-assignment-form"><h2>Change assigned worksite</h2><label for="worksite-employee">Employee</label><select id="worksite-employee" required></select><label for="worksite-assignment">New worksite</label><select id="worksite-assignment" required></select><button class="primary" type="submit">Save assignment</button></form></div></details><details class="settings-section"><summary><span class="material-symbols-rounded" aria-hidden="true">groups</span><span>Employee roster</span><span class="material-symbols-rounded" aria-hidden="true">expand_more</span></summary><div class="settings-fields"><p class="hint">New employees are created inactive. No invitations are delivered until the managed identity provider has been configured.</p>
+<form id="employee-form"><label for="employee-name-input">Employee name</label><input id="employee-name-input" required minlength="2" maxlength="120"><label for="employee-email-input">Employee email</label><input id="employee-email-input" type="email" required><label for="employee-role-input">Account role</label><select id="employee-role-input"><option value="employee">Employee</option><option value="supervisor">Supervisor</option></select><button class="primary" type="submit"><span class="material-symbols-rounded" aria-hidden="true">person_add</span><span>Stage inactive employee</span></button></form>
+<div class="heading"><h2 class="icon-heading"><span class="material-symbols-rounded" aria-hidden="true">badge</span><span>Registered employee records</span></h2><button id="employee-refresh"><span class="material-symbols-rounded" aria-hidden="true">refresh</span><span>Refresh</span></button></div><div id="employee-list" class="history"></div>
+</div></details><details class="settings-section"><summary><span class="material-symbols-rounded" aria-hidden="true">group_add</span><span>Supervisor assignments</span><span class="material-symbols-rounded" aria-hidden="true">expand_more</span></summary><div class="settings-fields"><form id="assignment-form"><label for="assignment-supervisor">Supervisor ID</label><input id="assignment-supervisor" required><label for="assignment-employee">Employee ID</label><input id="assignment-employee" required><button class="primary" type="submit"><span class="material-symbols-rounded" aria-hidden="true">group_add</span><span>Assign employee</span></button></form>
+</div></details><details class="settings-section"><summary><span class="material-symbols-rounded" aria-hidden="true">payments</span><span>Pay and classification</span><span class="material-symbols-rounded" aria-hidden="true">expand_more</span></summary><div class="settings-fields"><p class="hint">Use fictional rates in preview. Real compensation records require secure HR authorization and security review.</p>
+<form id="classification-form"><label for="classification-employee">Employee ID</label><input id="classification-employee" required><label for="classification-type">Overtime classification</label><select id="classification-type"><option value="NONEXEMPT">Nonexempt</option><option value="EXEMPT">Exempt</option></select><button type="submit"><span class="material-symbols-rounded" aria-hidden="true">badge</span><span>Save classification effective now</span></button></form>
+<form id="pay-rate-form"><label for="rate-employee">Employee ID</label><input id="rate-employee" required><label for="rate-hourly">Hourly rate (USD, preview only)</label><input id="rate-hourly" type="number" min="0" max="1000000" step="0.01" required><button type="submit"><span class="material-symbols-rounded" aria-hidden="true">payments</span><span>Save rate effective now</span></button></form></div></details></section>
+</section>
+<nav class="bottom-nav" aria-label="Time clock navigation">
+<button type="button" data-screen="clock" class="nav-item active" aria-current="page"><span class="material-symbols-rounded" aria-hidden="true">schedule</span><span>Clock</span></button>
+<button type="button" data-screen="timecard" class="nav-item"><span class="material-symbols-rounded" aria-hidden="true">assignment</span><span>Timecard</span></button>
+<button type="button" data-screen="recent" class="nav-item"><span class="material-symbols-rounded" aria-hidden="true">edit_note</span><span>Request</span></button>
+</nav>
+</section>
+<div id="offline-shell" hidden>
+  <details id="offline-requests" class="offline-requests" hidden>
+    <summary>Offline requests</summary>
+    <form id="offline-unlock">
+      <p class="hint">Save corrections on this device and submit them for review after signing in online.</p>
+      <label for="offline-id">Employee ID</label>
+      <input id="offline-id" required maxlength="120" autocomplete="off">
+      <label for="offline-passphrase">Device passphrase</label>
+      <input id="offline-passphrase" type="password" required maxlength="200" autocomplete="off">
+      <button type="submit">Unlock or set up offline requests</button>
+    </form>
+    <form id="offline-form" hidden>
+      <label for="offline-event">Event type</label>
+      <select id="offline-event">
+        <option value="IN">Clock In</option><option value="OUT">Clock Out</option>
+        <option value="LUNCH_START">Start Lunch</option><option value="LUNCH_END">End Lunch</option>
+        <option value="PAID_BREAK_START">Start Paid Break</option><option value="PAID_BREAK_END">End Paid Break</option>
+      </select>
+      <label for="offline-time">Actual local time</label>
+      <input id="offline-time" type="datetime-local" required>
+      <label for="offline-reason">Reason (at least 10 characters)</label>
+      <input id="offline-reason" minlength="10" maxlength="500" required>
+      <button type="submit">Save offline request</button>
+      <button type="button" id="offline-sync" disabled>Submit saved requests</button>
+      <button type="button" id="offline-lock">Lock offline requests</button>
+      <p id="offline-status" class="hint" aria-live="polite"></p>
+      <ul id="offline-drafts"></ul>
+    </form>
+  </details>
+</div>
+<footer>Shift Start · Time Clock</footer></main><script type="module" src="./clock-entry.js?v=shared-login-1"></script></body></html>

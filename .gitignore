@@ -1,0 +1,10 @@
+node_modules/
+.expo/
+.wrangler/
+.env
+.env.*
+!.env.example
+*.local
+.DS_Store
+*.log
+apps/shiftstart/scripts/preview-bootstrap.sql
