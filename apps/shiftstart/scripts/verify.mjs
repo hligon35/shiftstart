@@ -19,9 +19,9 @@ for(const path of paths){
 }
 const html=readFileSync(resolve(root,'public/index.html'),'utf8');
 const js=readFileSync(resolve(root,'public/app.js'),'utf8');
-const ids=[...html.matchAll(/\\bid="([^"]+)"/g)].map(x=>x[1]);
+const ids=[...html.matchAll(/\bid="([^"]+)"/g)].map(x=>x[1]);
 if(new Set(ids).size!==ids.length)throw Error('Duplicate HTML IDs');
-for(const m of js.matchAll(/\\$\\('([^']+)'\\)/g))if(!ids.includes(m[1]))throw Error('Missing element: '+m[1]);
+for(const m of js.matchAll(/\$\('([^']+)'\)/g))if(!ids.includes(m[1]))throw Error('Missing element: '+m[1]);
 for(const [a,b] of [['<details','</details>'],['<section','</section>']])
  if(html.split(a).length!==html.split(b).length)throw Error('Unbalanced '+a);
 if((html.match(/data-attendance=/g)||[]).length!==6)throw Error('Expected six punch actions');
