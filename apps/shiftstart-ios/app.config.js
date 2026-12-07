@@ -4,12 +4,14 @@ try {
  const parsed=new URL(raw);
  if(parsed.protocol==='https:'&&!parsed.username&&!parsed.password&&parsed.pathname==='/'&&!parsed.search&&!parsed.hash)url=parsed.origin;
 } catch {}
+if(raw&&!url)throw new Error('EXPO_PUBLIC_CLOCK_URL must be an exact HTTPS origin without credentials, path, query or fragment.');
 const loginOrigins=(process.env.EXPO_PUBLIC_CLOCK_LOGIN_ORIGINS||'').split(',').map(value=>value.trim()).filter(Boolean).map(value=>{
  const parsed=new URL(value);
  if(parsed.protocol!=='https:'||parsed.origin!==value.replace(/\/$/,''))throw new Error('Clock login origins must be exact HTTPS origins.');
  return parsed.origin;
 });
 const projectId=process.env.EAS_PROJECT_ID||'';
+if(projectId&&!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(projectId))throw new Error('EAS_PROJECT_ID must be an independent project UUID.');
 module.exports={
  expo:{
    name:'Shift Start',
@@ -30,7 +32,7 @@ module.exports={
    },
    plugins:[],
    runtimeVersion:{policy:'appVersion'},
-   updates:{url:projectId?'https://u.expo.dev/'+projectId:undefined},
+   updates:{enabled:Boolean(projectId),url:projectId?'https://u.expo.dev/'+projectId:undefined},
    extra:{
      clockUrl:url,
      clockLoginOrigins:loginOrigins,

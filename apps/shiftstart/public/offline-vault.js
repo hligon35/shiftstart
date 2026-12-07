@@ -3,7 +3,7 @@ const decoder = new TextDecoder();
 
 function openDatabase() {
  return new Promise((resolve,reject)=>{
-  const request=indexedDB.open('irm-time-clock-offline',1);
+  const request=indexedDB.open('shiftstart-time-clock-offline',1);
   request.onupgradeneeded=()=>{
    request.result.createObjectStore('vaults',{keyPath:'id'});
    const drafts=request.result.createObjectStore('drafts',{keyPath:'id'});

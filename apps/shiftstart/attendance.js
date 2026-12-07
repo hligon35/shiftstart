@@ -2,15 +2,16 @@ import {validateEventType,totalize,estimateWeekly} from '../../packages/shiftsta
 import {daysInRange,payPeriodAt,readHolidayDates,workweeksInRange} from '../../packages/shiftstart/payroll-calendar.js';
 import {verifyGeofence} from '../../packages/shiftstart/policy.js';
 import {checkPunchLocation,previewLocationBypass} from '../../packages/shiftstart/preview-policy.js';
-import {attendanceTimelineFor,auditStatement} from './attendance-records.js';
+import {attendanceTimeline,attendanceTimelineFor,auditStatement} from './attendance-records.js';
 import {attendanceReport} from './attendance-report.js';
 import {noticeStatements} from './attendance-notices.js';
 import {attendanceGateway,reconcileAttendancePunch,recordProviderState,submitAttendancePunch} from './punch-provider.js';
+import {payrollPolicy} from '../../packages/shiftstart/tenant-payroll.js';
 const ok=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{'content-type':'application/json','cache-control':'no-store'}});
 const fail=(error,status=400)=>ok({error},status);
 const uuid=()=>crypto.randomUUID();
 const iso=s=>typeof s==='string'&&Number.isFinite(Date.parse(s))&&s.length<=40;
-async function read(request){if(Number(request.headers.get('content-length')||0)>4096)throw Error('TOO_LARGE');const t=await request.text();if(t.length>4096)throw Error('TOO_LARGE');return JSON.parse(t)}
+async function read(request){if(Number(request.headers.get('content-length')||0)>4096)throw Error('TOO_LARGE');const t=await request.text();if(t.length>4096)throw Error('TOO_LARGE');const data=JSON.parse(t);if(!data||typeof data!=='object'||Array.isArray(data))throw Error('INVALID_BODY');return data}
 async function audit(db,actor,action,resource,detail={}){await db.prepare('INSERT INTO audit_log(id,actor_id,operation,resource_id,detail) VALUES(?,?,?,?,?)').bind(uuid(),actor,action,resource,JSON.stringify(detail).slice(0,950)).run()}
 async function supervisor(db,actor){return !!(await db.prepare('SELECT employee_id FROM supervisor_roles WHERE employee_id=?').bind(actor.id).first())}
 async function canReview(db,actor,target){if(actor.role==='admin')return true;return !!(await db.prepare('SELECT employee_id FROM supervisor_assignments WHERE supervisor_id=? AND employee_id=?').bind(actor.id,target).first())&&await supervisor(db,actor)}
@@ -19,6 +20,10 @@ export async function attendanceRoute(request,env,actor,path){
  const db=env.DB,method=request.method;
  const role=actor.role==='admin'?'admin':await supervisor(db,actor)?'supervisor':'employee';
  const previewRates=env.APP_ENV!=='production'&&env.ADP_MODE!=='gateway';
+ // Always include competing server-recorded punches, even if they were captured
+ // after this request began. Future-dated corrections must not affect today's state.
+ const lastEventSql=`SELECT id,event_type,occurred_at FROM (${attendanceTimeline}) WHERE employee_id=? AND (source='PUNCH' OR occurred_at<=?) ORDER BY occurred_at DESC,id DESC LIMIT 1`;
+ if(path==='/api/attendance/state'&&method==='GET')return ok({lastEvent:await db.prepare(lastEventSql).bind(actor.id,new Date().toISOString()).first()});
  if(path==='/api/attendance/profile'&&method==='GET')return ok({role,emailConfigured:!!actor.email,emailEnabled:env.EMAIL_ENABLED==='true',previewLocationBypass:previewLocationBypass(env),previewRates});
  if(path==='/api/attendance/report'&&method==='GET'){
   if(role==='employee')return fail('FORBIDDEN',403);
@@ -147,7 +152,8 @@ export async function attendanceRoute(request,env,actor,path){
   if(!site)return fail('WORKSITE_NOT_ASSIGNED',403);
   // Enforce punch order on the server; a client confirmation cannot substitute
   // for an authenticated, authoritative attendance state check.
-  const last=await db.prepare('SELECT event_type FROM attendance_events WHERE employee_id=? ORDER BY occurred_at DESC, rowid DESC LIMIT 1').bind(actor.id).first();
+  const checkedAt=new Date().toISOString();
+  const last=await db.prepare(lastEventSql).bind(actor.id,checkedAt).first();
   const prior=last?.event_type??null;
   const active=prior!==null&&prior!=='OUT';
   const invalidOrder=(
@@ -166,20 +172,22 @@ export async function attendanceRoute(request,env,actor,path){
    if(!actor.adp_worker_id)return fail('ADP_EMPLOYEE_NOT_LINKED',503);
    try{gateway=attendanceGateway(env)}catch{return fail('ADP_NOT_CONFIGURED',503)}
   }
-  const id=uuid(),occurred=new Date(Date.now()).toISOString();
+  // Keep server punches ordered even when two valid actions share a millisecond.
+  const id=uuid(),occurred=new Date(Math.max(Date.now(),(Date.parse(last?.occurred_at)||0)+1)).toISOString();
   const state=live?'UNKNOWN':'SIMULATED';
   const message=live?'Awaiting provider verification. Check status before retrying.':'Recorded in simulation.';
   const guard='EXISTS(SELECT 1 FROM attendance_events WHERE id=?)';
   const [inserted]=await db.batch([
    db.prepare(`INSERT OR IGNORE INTO attendance_events(id,employee_id,worksite_id,event_type,occurred_at,client_request_id,
-    geofence_result,distance_feet,accuracy_feet,provider_state,provider_message) VALUES(?,?,?,?,?,?,?,?,?,?,?)`)
-    .bind(id,actor.id,site.id,data.type,occurred,data.requestId,result.reason,result.distanceFeet??null,result.accuracyFeet??null,state,message),
+    geofence_result,distance_feet,accuracy_feet,provider_state,provider_message) SELECT ?,?,?,?,?,?,?,?,?,?,?
+    WHERE COALESCE((${lastEventSql.replace('SELECT id,event_type,occurred_at','SELECT id')}),'')=?`)
+    .bind(id,actor.id,site.id,data.type,occurred,data.requestId,result.reason,result.distanceFeet??null,result.accuracyFeet??null,state,message,actor.id,occurred,last?.id??''),
    db.prepare(`INSERT INTO audit_log(id,actor_id,operation,resource_id,detail) SELECT ?,?,?,?,? WHERE ${guard}`)
     .bind(uuid(),actor.id,live?'ATTENDANCE_EVENT_CAPTURED':'ATTENDANCE_EVENT_SIMULATED',id,
      JSON.stringify({type:data.type,worksiteId:site.id,state}),id),
    ...noticeStatements(env,actor.id,'Attendance event recorded','Sign in to Time Clock to review your attendance event.',{guard,args:[id]})
   ]);
-  if(inserted.meta?.changes!==1)return duplicate(await findEvent());
+  if(inserted.meta?.changes!==1){const existing=await findEvent();return existing?duplicate(existing):fail('INVALID_PUNCH_SEQUENCE',409)}
   const event={id,type:data.type,occurred_at:occurred,provider_state:state,provider_message:message};
   if(!live)return ok({event,notice:result.simulated?'PREVIEW LOCATION BYPASS — SIMULATED, NOT PAYROLL':'SIMULATED — no ADP payroll submission'},201);
   let provider;
@@ -251,7 +259,7 @@ export async function attendanceRoute(request,env,actor,path){
     regularMinutes:weeklyEstimates.reduce((sum,week)=>sum+week.regularMinutes,0),
     estimatedGrossCents:gross,classification:cls?.classification||'UNKNOWN',
     unofficial:true
-  },officialPayroll:false,workweekBoundaryUnverified:false});
+  },officialPayroll:false,workweekBoundaryUnverified:!payrollPolicy.approved});
  }
  if(path==='/api/attendance/admin/classification'&&method==='POST'){
   if(role!=='admin')return fail('ADMIN_REQUIRED',403);

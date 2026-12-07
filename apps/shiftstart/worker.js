@@ -8,7 +8,7 @@ import {checkPunchLocation,previewLocationBypass} from '../../packages/shiftstar
 const response=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{'content-type':'application/json; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff'}});
 const error=(code,status=400)=>response({error:code},status);
 const MAX_BODY=4096;
-async function body(request){if(Number(request.headers.get('content-length'))>MAX_BODY)throw Error('PAYLOAD_TOO_LARGE');const raw=await request.text();if(raw.length>MAX_BODY)throw Error('PAYLOAD_TOO_LARGE');return JSON.parse(raw)}
+async function body(request){if(Number(request.headers.get('content-length'))>MAX_BODY)throw Error('PAYLOAD_TOO_LARGE');const raw=await request.text();if(raw.length>MAX_BODY)throw Error('PAYLOAD_TOO_LARGE');const data=JSON.parse(raw);if(!data||typeof data!=='object'||Array.isArray(data))throw Error('INVALID_BODY');return data}
 async function audit(db,actor,operation,id,detail){await db.prepare('INSERT INTO audit_log(id,actor_id,operation,resource_id,detail) VALUES(?,?,?,?,?)').bind(crypto.randomUUID(),actor,operation,id,JSON.stringify(detail).slice(0,1000)).run();}
 async function sendProvider(env,employee,type,site,punchId,occurredAt){
  if(env.ADP_MODE!=='gateway')return {state:'SIMULATED',message:'Demonstration only. Not sent to ADP.'};

@@ -5,12 +5,15 @@
   "scripts": {
     "dev": "wrangler dev",
     "db:local": "wrangler d1 migrations apply shiftstart_db --local --config wrangler.toml",
-    "deploy": "wrangler deploy --config wrangler.toml",
-    "db:remote": "wrangler d1 migrations apply shiftstart_db --remote --config wrangler.toml",
-    "deploy:preview": "wrangler deploy --config wrangler.toml",
-    "test": "node scripts/verify.mjs"
+    "build": "wrangler deploy --dry-run --outdir dist --config wrangler.toml",
+    "deploy": "node scripts/verify-infrastructure.mjs && wrangler deploy --config wrangler.toml",
+    "db:remote": "node scripts/verify-infrastructure.mjs && wrangler d1 migrations apply shiftstart_db --remote --config wrangler.toml",
+    "deploy:preview": "npm run deploy",
+    "test": "node scripts/verify.mjs && node --test tests/*.test.mjs"
   },
   "devDependencies": {
+    "fake-indexeddb": "^6.2.9",
+    "jsdom": "^31.0.1",
     "wrangler": "^4.0.0"
   }
 }

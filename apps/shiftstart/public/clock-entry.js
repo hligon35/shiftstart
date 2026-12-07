@@ -32,6 +32,15 @@ export async function startClock({document=globalThis.document,window=globalThis
   }else throw Error('LOGIN_UNAVAILABLE');
   await bounded(loadModule('./app.js'));
  }catch{
+  // The cached shell must still expose the encrypted correction vault offline.
+  if(window.navigator?.onLine===false){
+   try{
+    document.getElementById('sample-login').hidden=true;
+    document.querySelector('header').hidden=false;
+    await loadModule('./app.js');
+    return;
+   }catch{}
+  }
   document.querySelector('header').hidden=true;
   const login=document.getElementById('sample-login');
   login.hidden=false;

@@ -1,5 +1,6 @@
 const $=id=>document.getElementById(id);let me=null,assignedSite=null,managedSites=[];let busy=false;let testLocationBypass=false;let refreshing=null;let lastRefreshAt=0;
 let refreshAfterPunch=false;
+let correctionIntent=null;
 const signInErrors=new Set(['ACCESS_LOGIN_REQUIRED','ACCESS_TOKEN_NOT_FORWARDED','ACCESS_TOKEN_INVALID_OR_EXPIRED','SIGN_IN_REQUIRED']);
 const notificationToggle=$('notifications-toggle');
 const notificationPanel=$('notifications-panel');
@@ -145,9 +146,9 @@ async function requestPunch(type){
  if(!action)return;
  const account=me;
  try{
-  const {events}=await api('/attendance/events');
+  const {lastEvent}=await api('/attendance/state');
   if(me!==account)return;
-  const last=events?.[0]?.event_type??null;
+  const last=lastEvent?.event_type??null;
   const active=last!==null&&last!=='OUT';
   const error=(
    (type==='IN'&&active)?'You are already clocked in.':
@@ -168,7 +169,7 @@ async function requestPunch(type){
  }
 }
 const punchIntents=new Map();
-const punchKey=(employeeId,siteId,type)=>'irm-clock-punch:'+JSON.stringify([employeeId,siteId,type]);
+const punchKey=(employeeId,siteId,type)=>'shiftstart-clock-punch:'+JSON.stringify([employeeId,siteId,type]);
 function rememberPunch(key,id){
  if(id)punchIntents.set(key,id);else punchIntents.delete(key);
  try{if(id)sessionStorage.setItem(key,id);else sessionStorage.removeItem(key)}catch{}
@@ -213,6 +214,7 @@ function clearAccountDetails(){
  if(!$('punch-dialog').hidden)closePunchDialog();
  $('greeting-name').textContent='User!';
  assignedSite=null;managedSites=[];testLocationBypass=false;
+ correctionIntent=null;
  $('site').textContent='No worksite assigned';
  for(const id of ['managed-site','worksite-employee','worksite-assignment','employee-name','attendance-history','my-corrections','correction-list','employee-list','timecard-summary'])$(id).replaceChildren();
  localAlerts.length=0;serverAlerts=[];statusAlerts.clear();
@@ -303,7 +305,7 @@ async function refreshAccount(){
    const [worksites,...activity]=await Promise.allSettled([
     loadSites(),attendanceHistory(),notifications(),corrections(),
     ...(me.role==='admin'?[employees()]:[]),...(me.canManageWorksites?[loadManagedSites()]:[]),
-    ...($('timecard-summary').hidden?[]:[loadTimecard()])
+    ...(currentScreen==='timecard'?[loadTimecard()]:[])
    ]);
    const sessionFailure=activity.find(result=>result.status==='rejected'&&
     (signInErrors.has(result.reason.message)||result.reason.message==='ACCOUNT_NOT_PROVISIONED'));
@@ -477,8 +479,9 @@ alertsList.addEventListener('pointerup',event=>finishSwipe(event,true));
 alertsList.addEventListener('pointercancel',event=>finishSwipe(event,false));
 alertsList.addEventListener('lostpointercapture',event=>finishSwipe(event,false));
 async function corrections(){
+ const account=me;
  const {requests}=await api('/attendance/requests');const panel=$('correction-list');
- if(!me)return;
+ if(!account||me!==account)return;
  const my=$('my-corrections');if(my)my.innerHTML=requests.filter(x=>x.employee_id===me.id).length?requests.filter(x=>x.employee_id===me.id).map(x=>'<div class="history-row"><div><strong>'+clean(x.event_type)+'</strong><small>'+clean(new Date(x.requested_at).toLocaleString())+'</small></div><span class="state">'+clean(x.status)+'</span></div>').join(''):'<p class="hint">No requests submitted.</p>';
  if(!panel)return;
  const review=me.role==='admin'||!$('supervisor-panel').hidden;
@@ -497,7 +500,7 @@ async function loadTimecard(){
  const x=await api('/attendance/timecard');
  if(me!==account)return;
  $('pay-period-label').textContent=x.payPeriod.label;
- $('payday-label').textContent='Scheduled payday: '+x.payPeriod.payday;
+ $('payday-label').textContent=(x.payPeriod.unofficial?'Example payday (policy not approved): ':'Scheduled payday: ')+x.payPeriod.payday;
  const hours=x.totals.paidHours.toFixed(2);
  const lunch=(x.totals.unpaidLunchMinutes/60).toFixed(2);
  const overtime=(x.estimates.overtimeMinutes/60).toFixed(2);
@@ -534,9 +537,14 @@ async function loadCorrectionShifts(){
 }
 $('correction-form').addEventListener('submit',async e=>{
  e.preventDefault();const site=assignedSite;if(!site)return note('No worksite assigned.','error');
+ const button=e.target.querySelector('button[type="submit"]');if(button.disabled)return;
+ const account=me;
  const date=new Date($('correction-time').value);if(!Number.isFinite(date.getTime()))return note('Invalid correction date','error');
- const payload={type:$('correction-type').value,worksiteId:site.id,requestedAt:date.toISOString(),reason:$('correction-reason').value,source:$('correction-gps').checked?'GPS_EXCEPTION':'ONLINE',requestId:crypto.randomUUID(),scheduleId:$('correction-shift').value||null};
- try{await api('/attendance/requests',{method:'POST',body:JSON.stringify(payload)});e.target.reset();note('Correction submitted for supervisor review. No ADP punch was created.','success');await corrections()}catch(err){note(err.message,'error')}
+ const payload={type:$('correction-type').value,worksiteId:site.id,requestedAt:date.toISOString(),reason:$('correction-reason').value,source:$('correction-gps').checked?'GPS_EXCEPTION':'ONLINE',scheduleId:$('correction-shift').value||null};
+ const key=JSON.stringify([account.id,payload]);
+ if(correctionIntent?.key!==key)correctionIntent={key,requestId:crypto.randomUUID()};
+ payload.requestId=correctionIntent.requestId;button.disabled=true;
+ try{await api('/attendance/requests',{method:'POST',body:JSON.stringify(payload)});if(me!==account)return;correctionIntent=null;e.target.reset();note('Correction submitted for supervisor review. No ADP punch was created.','success');await corrections()}catch(err){if(me===account)note(err.message,'error')}finally{button.disabled=false}
 });
 $('schedule-form').addEventListener('submit',async e=>{
  e.preventDefault();const start=new Date($('schedule-start').value),end=new Date($('schedule-end').value);

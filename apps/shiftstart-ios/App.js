@@ -5,21 +5,12 @@ import Constants from 'expo-constants';
 import * as Updates from 'expo-updates';
 import {WebView} from 'react-native-webview';
 import {SafeAreaProvider,SafeAreaView,initialWindowMetrics} from 'react-native-safe-area-context';
+import {httpsOrigin,isAllowedNavigation} from './navigation';
 
 const statusBackground='#10253c';
 const url=Constants.expoConfig?.extra?.clockUrl;
 const loginOrigins=Constants.expoConfig?.extra?.clockLoginOrigins??[];
 const configured=typeof url==='string'&&url.startsWith('https://');
-function httpsUrl(target){
- // Parse only the authority. React Native's URL implementation can treat
- // query text containing an email address as URL credentials.
- const authority=/^https:\/\/([a-z0-9.-]+(?::[0-9]+)?)(?:[/?#]|$)/i.exec(target)?.[1];
- if(!authority)return null;
- try{
-  return new URL('https://'+authority.toLowerCase()+'/');
- }catch{}
- return null;
-}
 export default function App(){
  const [error,setError]=React.useState('');
  const [loading,setLoading]=React.useState(true);
@@ -47,7 +38,7 @@ export default function App(){
  },[loading,error,reload]);
  const retry=()=>{setError('');setLoading(true);setReload(x=>x+1)};
  return <SafeAreaProvider initialMetrics={initialWindowMetrics}>
-  <SafeAreaView edges={['top']} style={styles.statusArea}>
+  <SafeAreaView edges={['top','bottom']} style={styles.statusArea}>
    <StatusBar style="light" hidden={false}/>
    <View style={styles.screen}>
   <View style={styles.banner}>
@@ -82,23 +73,22 @@ export default function App(){
      originWhitelist={['https://*']} javaScriptEnabled domStorageEnabled
      sharedCookiesEnabled thirdPartyCookiesEnabled={false}
      geolocationEnabled
-     onLoadStart={({nativeEvent})=>{setLastOrigin(httpsUrl(nativeEvent.url)?.origin??url);setLoading(true)}}
+     onLoadStart={({nativeEvent})=>{setLastOrigin(httpsOrigin(nativeEvent.url)??url);setLoading(true)}}
      onLoadEnd={()=>setLoading(false)}
      onContentProcessDidTerminate={()=>{setLoading(true);ref.current?.reload()}}
      onShouldStartLoadWithRequest={request=>{
-       if(request.url==='about:blank')return true;
-       const target=httpsUrl(request.url);
-       if(target&&(target.origin===url||target.hostname.endsWith('.cloudflareaccess.com')||loginOrigins.includes(target.origin)))return true;
+       if(isAllowedNavigation(request.url,url,loginOrigins))return true;
+       const target=httpsOrigin(request.url);
        if(request.isTopFrame!==false&&target){
-        setLastOrigin(target.origin);
-        setError('This sign-in origin is blocked in the app. Ask your administrator to verify the login configuration for '+target.origin+'.');
+        setLastOrigin(target);
+        setError('This sign-in origin is blocked in the app. Ask your administrator to verify the login configuration for '+target+'.');
        }
        return false;
      }}
      onError={({nativeEvent})=>setError(nativeEvent.description||'Network connection failed')}
      onHttpError={({nativeEvent})=>{
        const code=nativeEvent.statusCode;
-       if(httpsUrl(nativeEvent.url)?.origin===url&&code>=400)setError('The preview server returned HTTP '+code+'.');
+       if(httpsOrigin(nativeEvent.url)===url&&code>=400)setError('The preview server returned HTTP '+code+'.');
      }}
     />
    </View>}

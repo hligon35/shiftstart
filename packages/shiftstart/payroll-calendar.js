@@ -23,14 +23,17 @@ function localDay(instant) {
 }
 
 function localInstant(day, hour) {
-  // Sample the offset before the Sunday DST transition for a midnight boundary.
-  // Monday 9 a.m. is after the transition, so sample later on Monday.
   const clock = day + hour * 60 * 60 * 1000;
-  const sample = day + (hour === 0 ? 5 : 14) * 60 * 60 * 1000;
-  const offset = offsetFormat.formatToParts(sample).find(entry => entry.type === 'timeZoneName').value;
-  const [, sign, hours, minutes = '0'] = /^GMT([+-])(\d{1,2})(?::(\d{2}))?$/.exec(offset);
-  const offsetMinutes = (sign === '+' ? 1 : -1) * (Number(hours) * 60 + Number(minutes));
-  return clock - offsetMinutes * 60 * 1000;
+  let instant = clock;
+  for(let attempt=0;attempt<4;attempt++){
+    const offset = offsetFormat.formatToParts(instant).find(entry => entry.type === 'timeZoneName').value;
+    const match = /^GMT([+-])(\d{1,2})(?::(\d{2}))?$/.exec(offset);
+    const minutes = match ? (match[1]==='+'?1:-1)*(Number(match[2])*60+Number(match[3]||0)) : 0;
+    const next = clock-minutes*60000;
+    if(next===instant)return next;
+    instant=next;
+  }
+  throw Error('PAYROLL_BOUNDARY_NONEXISTENT_LOCAL_TIME');
 }
 
 function dateKey(day) {
@@ -89,18 +92,22 @@ export function payPeriodAt(instant, additionalHolidays = new Set()) {
   const last = end - DAY_MS;
   const scheduled = PAYDAY_ANCHOR + index * PERIOD_DAYS * DAY_MS;
   const year = day => new Date(day).getUTCFullYear();
-  const firstYear = year(first);
   // New Year's Day can be observed on December 31 of the preceding year.
-  const holidayDates = new Set([...additionalHolidays, ...federalHolidays(firstYear), ...federalHolidays(firstYear + 1)]);
-  const payday = holidayDates.has(dateKey(scheduled)) ? scheduled - DAY_MS : scheduled;
+  const bankHolidays = new Set(payrollPolicy.bankHolidayCalendar==='US_FEDERAL' ?
+    [...federalHolidays(year(scheduled)-1),...federalHolidays(year(scheduled)),...federalHolidays(year(scheduled)+1)] : []);
+  let payday = scheduled;
+  if(payrollPolicy.paydayAdjustment==='PREVIOUS_BUSINESS_DAY'){
+    while([0,6].includes(new Date(payday).getUTCDay())||bankHolidays.has(dateKey(payday)))payday-=DAY_MS;
+  }
   const span = year(first) === year(last) ? shortDate.format(first) : fullDate.format(first);
   return {
     from: new Date(localInstant(first, 0)).toISOString(),
     to: new Date(localInstant(end, 0)).toISOString(),
     label: span + ' – ' + shortDate.format(last) + ', ' + year(last),
     payday: fullDate.format(payday),
+    unofficial: !payrollPolicy.approved,
     unpaidHolidays: Array.from({ length: PERIOD_DAYS }, (_, day) => dateKey(first + day * DAY_MS))
-      .filter(date => holidayDates.has(date))
+      .filter(date => additionalHolidays.has(date))
   };
 }
 

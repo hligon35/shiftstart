@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import {readFileSync} from 'node:fs';
+import {readFileSync,readdirSync} from 'node:fs';
 import {spawnSync} from 'node:child_process';
 import {resolve} from 'node:path';
 
@@ -26,4 +26,11 @@ for(const [a,b] of [['<details','</details>'],['<section','</section>']])
  if(html.split(a).length!==html.split(b).length)throw Error('Unbalanced '+a);
 if((html.match(/data-attendance=/g)||[]).length!==6)throw Error('Expected six punch actions');
 if(/Indiana Records Managers|IRM Time Clock/.test(html))throw Error('IRM branding remains in app UI');
+for(const dir of ['public','../../packages/shiftstart','../shiftstart-ios']){
+ for(const file of readdirSync(resolve(root,dir),{withFileTypes:true})){
+  if(!file.isFile()||! /\.(?:js|html|css|toml|webmanifest)$/.test(file.name))continue;
+  const content=readFileSync(resolve(root,dir,file.name),'utf8');
+  if(/\birm\b|irm[-_]|Indiana Records Managers/i.test(content))throw Error('Legacy tenant reference: '+dir+'/'+file.name);
+ }
+}
 console.log('Shift Start source checks passed.');

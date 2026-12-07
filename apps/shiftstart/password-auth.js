@@ -41,7 +41,7 @@ export async function passwordAuthRoute(request,env,path){
  }
  if(path!=='/api/auth/login'||request.method!=='POST')return json({error:'NOT_FOUND'},404);
  let data;
- try{const raw=await request.text();if(raw.length>2048)throw Error();data=JSON.parse(raw)}catch{return json({error:'INVALID_LOGIN'},400)}
+ try{const raw=await request.text();if(raw.length>2048)throw Error();data=JSON.parse(raw);if(!data||typeof data!=='object'||Array.isArray(data))throw Error()}catch{return json({error:'INVALID_LOGIN'},400)}
  if(typeof data.username!=='string'||typeof data.password!=='string'||data.username.length>80||data.password.length>200)return json({error:'INVALID_LOGIN'},400);
  await initialize(env.DB);
  const key=await digest('clock-login:'+request.headers.get('CF-Connecting-IP'));

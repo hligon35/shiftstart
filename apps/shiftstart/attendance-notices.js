@@ -1,4 +1,4 @@
-import { readDeliveryState, sendTransactional } from './resend.js';
+import { emailSender, readDeliveryState, sendTransactional } from './resend.js';
 
 const MINUTE = 60_000;
 const DAY = 1440 * MINUTE;
@@ -44,7 +44,8 @@ async function finish(db,row,lease,state,reason,now,next=now,providerId=row.prov
 }
 
 export async function deliverAttendanceEmail(env, now) {
- if (env.EMAIL_ENABLED !== 'true' || !env.RESEND_API_KEY || env.RESEND_VERIFIED_FROM_DOMAIN !== 'alphazonelabs.com') return;
+ if (env.EMAIL_ENABLED !== 'true' || !env.RESEND_API_KEY) return;
+ emailSender(env);
  const db = env.DB;
  const {results=[]} = await db.prepare(`SELECT o.*,e.email,e.active,COALESCE(p.enabled,1) AS enabled
   FROM attendance_email_outbox o JOIN employees e ON e.id=o.employee_id
