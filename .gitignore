@@ -5,7 +5,10 @@ node_modules/
 .env.*
 !.env.example
 *.local
+.dev.vars
+.dev.vars.*
 .DS_Store
 *.log
 dist/
 apps/shiftstart/scripts/preview-bootstrap.sql
+apps/shiftstart/scripts/admin-bootstrap.sql

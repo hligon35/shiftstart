@@ -3,10 +3,11 @@ const assert=require('node:assert/strict');
 const {spawnSync}=require('node:child_process');
 const {httpsOrigin,isAllowedNavigation}=require('../navigation');
 const configPath=require.resolve('../app.config');
+const project=require('../project.config.json');
 function config(values={}){const env={...process.env};for(const key of ['EXPO_PUBLIC_CLOCK_URL','EAS_PROJECT_ID','EXPO_PUBLIC_CLOCK_LOGIN_ORIGINS'])delete env[key];return spawnSync(process.execPath,['-e','console.log(JSON.stringify(require('+JSON.stringify(configPath)+').expo))'],{env:{...env,...values},encoding:'utf8'})}
-test('default wrapper contains no external clock or Expo project identity',()=>{
+test('wrapper is linked only to the independent Shift Start project, with distribution disabled',()=>{
  const result=config();assert.equal(result.status,0,result.stderr);const expo=JSON.parse(result.stdout);
- assert.equal(expo.extra.clockUrl,null);assert.equal(expo.extra.eas,undefined);assert.equal(expo.updates.enabled,false);
+ assert.equal(expo.extra.clockUrl,project.clockUrl);assert.equal(expo.extra.eas.projectId,project.projectId);assert.equal(expo.owner,project.owner);assert.equal(expo.updates.enabled,false);
  assert.equal(expo.slug,'shiftstart');assert.equal(expo.ios.bundleIdentifier,'com.alphazonelabs.shiftstart');
 });
 test('independent HTTPS origin, login origins and EAS project can be configured',()=>{

@@ -1,22 +1,25 @@
-name = "shiftstart-preview"
+name = "shiftstart"
+account_id = "e02ea8e0b7fe319f04e2505df1138d4c"
 main = "worker.js"
 compatibility_date = "2026-11-01"
 workers_dev = true
-preview_urls = true
+preview_urls = false
 
 [[d1_databases]]
 binding = "DB"
 database_name = "shiftstart_db"
-database_id = "REPLACE_WITH_NEW_D1_DATABASE_ID"
+database_id = "565dd4fd-67ed-42aa-8f59-cf3a5a5e74f3"
 migrations_dir = "migrations"
 
 [vars]
 ADP_MODE = "simulated"
 APP_ENV = "preview"
 EMAIL_ENABLED = "false"
-CLOCK_TESTING_ENABLED = "true"
-CLOCK_AUTH_MODE = "password"
-PREVIEW_DISABLE_GEOFENCE = "true"
+CLOCK_TESTING_ENABLED = "false"
+CLOCK_AUTH_MODE = "access"
+PREVIEW_DISABLE_GEOFENCE = "false"
+ACCESS_ISSUER = "https://getsparqd-server.cloudflareaccess.com"
+ACCESS_AUDIENCE = "43a58d188c7ed78b4f262c1b3eb7e369687e71abb4f598cc8a9dbe30ef475917"
 
 [triggers]
 crons = ["*/10 * * * *"]

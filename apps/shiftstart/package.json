@@ -7,7 +7,7 @@
     "db:local": "wrangler d1 migrations apply shiftstart_db --local --config wrangler.toml",
     "build": "wrangler deploy --dry-run --outdir dist --config wrangler.toml",
     "deploy": "node scripts/verify-infrastructure.mjs && wrangler deploy --config wrangler.toml",
-    "db:remote": "node scripts/verify-infrastructure.mjs && wrangler d1 migrations apply shiftstart_db --remote --config wrangler.toml",
+    "db:remote": "node scripts/verify-database.mjs && wrangler d1 migrations apply shiftstart_db --remote --config wrangler.toml",
     "deploy:preview": "npm run deploy",
     "test": "node scripts/verify.mjs && node --test tests/*.test.mjs"
   },

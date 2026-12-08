@@ -1,0 +1,16 @@
+{
+  "application": "shiftstart",
+  "cloudflare": {
+    "accountId": "e02ea8e0b7fe319f04e2505df1138d4c",
+    "workerName": "shiftstart",
+    "origin": "https://shiftstart.hligon.workers.dev",
+    "databaseName": "shiftstart_db",
+    "databaseId": "565dd4fd-67ed-42aa-8f59-cf3a5a5e74f3",
+    "accessApplicationId": "f520c41d-ab92-40a4-9835-83942d5b5968",
+    "accessPolicyId": "e3551e7c-f957-41d5-b412-3a82fc838be1",
+    "accessIssuer": "https://getsparqd-server.cloudflareaccess.com",
+    "accessAudience": "43a58d188c7ed78b4f262c1b3eb7e369687e71abb4f598cc8a9dbe30ef475917"
+  },
+  "deploymentsEnabled": false,
+  "payrollApproved": false
+}
