@@ -2,6 +2,12 @@
 
 Independent white-label time clock PWA and optional Expo iOS wrapper. Includes six punch actions with confirmation, paid breaks and unpaid lunches, timecards, correction requests and approvals, an inbox, geofencing, attendance reports, employee staging, schedules, and administrative settings.
 
+## Provisioned setup
+
+The dedicated D1 database has all five migrations and a newly provisioned administrator whose email-code sign-in was verified through Shift Start's own Access application. No employee roster, passwords, worksites, or attendance data were imported. The independent Expo project is linked. Production and preview automatic builds remain disabled; application deployment and native distribution are also locked in the repository. Payroll remains unapproved.
+
+The protected Worker still serves its original placeholder. This repository's application code, database binding, and private owner setting will be activated only with a future authorized release. The verified owner subject is staged locally in ignored `.dev.vars`; it must be set as a private Worker variable or secret during that release. Configure independently approved worksites before allowing punches.
+
 ## Local verification
 
 Use Node.js 24 or later. Dependency lockfiles are committed for both applications.
