@@ -1,7 +1,9 @@
-import {payrollPolicy} from './tenant-payroll.js';
+import {payrollPolicy as defaultPayrollPolicy,validatePayrollPolicy} from './tenant-payroll.js';
+export function createPayrollCalendar(payrollPolicy=defaultPayrollPolicy){
+validatePayrollPolicy(payrollPolicy);
 const DAY_MS = 24 * 60 * 60 * 1000;
 const WEEK_DAYS = 7;
-const PERIOD_DAYS = 14;
+const PERIOD_DAYS = payrollPolicy.payFrequency==='WEEKLY'?7:14;
 const PERIOD_ANCHOR = Date.parse(payrollPolicy.periodAnchor+'T00:00:00Z');
 const PAYDAY_ANCHOR = Date.parse(payrollPolicy.paydayAnchor+'T00:00:00Z');
 const TIME_ZONE = payrollPolicy.timeZone;
@@ -40,7 +42,7 @@ function dateKey(day) {
   return new Date(day).toISOString().slice(0, 10);
 }
 
-export function readHolidayDates(value) {
+function readHolidayDates(value) {
   if (!value?.trim()) return new Set();
   const dates = value.split(',').map(date => date.trim());
   if (dates.some(date => !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
@@ -85,7 +87,7 @@ function federalHolidays(year) {
   return holidays.map(dateKey);
 }
 
-export function payPeriodAt(instant, additionalHolidays = new Set()) {
+function payPeriodAt(instant, additionalHolidays = new Set(payrollPolicy.unpaidHolidays||[])) {
   const index = Math.floor((localDay(instant) - PERIOD_ANCHOR) / (PERIOD_DAYS * DAY_MS));
   const first = PERIOD_ANCHOR + index * PERIOD_DAYS * DAY_MS;
   const end = first + PERIOD_DAYS * DAY_MS;
@@ -106,12 +108,14 @@ export function payPeriodAt(instant, additionalHolidays = new Set()) {
     label: span + ' – ' + shortDate.format(last) + ', ' + year(last),
     payday: fullDate.format(payday),
     unofficial: !payrollPolicy.approved,
+    timeZone:payrollPolicy.timeZone,
+    payFrequency:payrollPolicy.payFrequency||'BIWEEKLY',
     unpaidHolidays: Array.from({ length: PERIOD_DAYS }, (_, day) => dateKey(first + day * DAY_MS))
       .filter(date => additionalHolidays.has(date))
   };
 }
 
-export function workweeksInRange(from, to) {
+function workweeksInRange(from, to) {
   const first = localDay(from);
   const daysSinceStart = (new Date(first).getUTCDay() - payrollPolicy.workweekStartDay + WEEK_DAYS) % WEEK_DAYS;
   let boundary = first - daysSinceStart * DAY_MS;
@@ -126,7 +130,7 @@ export function workweeksInRange(from, to) {
   return windows;
 }
 
-export function daysInRange(from,to) {
+function daysInRange(from,to) {
   const windows=[];
   for(let day=localDay(from),start=localInstant(day,0);start<to;){
     const end=localInstant(day+DAY_MS,0);
@@ -136,3 +140,6 @@ export function daysInRange(from,to) {
   }
   return windows;
 }
+return {payPeriodAt,readHolidayDates,workweeksInRange,daysInRange,periodDays:PERIOD_DAYS};
+}
+export const {payPeriodAt,readHolidayDates,workweeksInRange,daysInRange}=createPayrollCalendar();

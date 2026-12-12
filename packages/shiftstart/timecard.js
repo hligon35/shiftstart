@@ -32,14 +32,14 @@ function transition(active,lunch,paidBreak,type){
  if(type==='PAID_BREAK_END'&&active)return [true,false,false];
  return [active,lunch,paidBreak];
 }
-export function estimateWeekly(earnedMinutes,{classification='UNKNOWN',hourlyCents=null,priorPaidMinutes=0}={}){
+export function estimateWeekly(earnedMinutes,{classification='UNKNOWN',hourlyCents=null,priorPaidMinutes=0,weeklyOvertimeMinutes=2400,overtimeMultiplier=1.5,warningMinutes=2100}={}){
  if(!Number.isFinite(earnedMinutes)||earnedMinutes<0||!Number.isFinite(priorPaidMinutes)||priorPaidMinutes<0)throw Error('INVALID_HOURS');
  const weeklyMinutes=priorPaidMinutes+earnedMinutes;
- const overtimeMinutes=classification==='NONEXEMPT'?Math.min(earnedMinutes,Math.max(0,weeklyMinutes-2400)):0;
+ const overtimeMinutes=classification==='NONEXEMPT'?Math.min(earnedMinutes,Math.max(0,weeklyMinutes-weeklyOvertimeMinutes)):0;
  const regularMinutes=earnedMinutes-overtimeMinutes;
  const eligibilityKnown=['NONEXEMPT','EXEMPT'].includes(classification);
  const grossCents=eligibilityKnown&&Number.isInteger(hourlyCents)&&hourlyCents>=0&&classification==='NONEXEMPT'?
- Math.round(regularMinutes*hourlyCents/60+overtimeMinutes*hourlyCents*1.5/60):null;
+ Math.round(regularMinutes*hourlyCents/60+overtimeMinutes*hourlyCents*overtimeMultiplier/60):null;
  return {regularMinutes,overtimeMinutes,classification,estimatedGrossCents:grossCents,
-  alert35:weeklyMinutes>=2100,alert40:weeklyMinutes>=2400,unofficial:true};
+  alert35:weeklyMinutes>=warningMinutes,alert40:weeklyMinutes>=weeklyOvertimeMinutes,unofficial:true};
 }

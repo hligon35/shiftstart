@@ -1,4 +1,4 @@
-const CACHE='shiftstart-shell-v5';
+const CACHE='shiftstart-shell-v6';
 const FILES=['/','/app.js','/clock-entry.js?v=shared-login-1','/password-login.js?v=shared-login-1','/styles.css','/offline-vault.js','/manifest.webmanifest'];
 
 async function refreshShell() {

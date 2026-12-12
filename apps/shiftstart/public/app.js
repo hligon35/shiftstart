@@ -214,6 +214,7 @@ function clearAccountDetails(){
  if(!$('punch-dialog').hidden)closePunchDialog();
  $('greeting-name').textContent='User!';
  assignedSite=null;managedSites=[];testLocationBypass=false;
+ resetCompanyControls();
  correctionIntent=null;
  $('site').textContent='No worksite assigned';
  for(const id of ['managed-site','worksite-employee','worksite-assignment','employee-name','attendance-history','my-corrections','correction-list','employee-list','timecard-summary'])$(id).replaceChildren();
@@ -289,7 +290,7 @@ async function refreshAccount(){
  refreshing=(async()=>{
   try{
    const account=await api('/me');
-   if(me&&(me.id!==account.id||me.role!==account.role||me.canManageWorksites!==account.canManageWorksites)){
+   if(me&&(me.id!==account.id||me.role!==account.role||me.canManageWorksites!==account.canManageWorksites||JSON.stringify(me.permissions)!==JSON.stringify(account.permissions))){
     $('app').hidden=true;
     clearAccountDetails();
    }
@@ -301,9 +302,10 @@ async function refreshAccount(){
     'Location restrictions are disabled. All events are simulated and cannot be used for payroll.':'');
    $('supervisor-panel').hidden=!['admin','supervisor'].includes(profile.role);
    $('attendance-report-panel').hidden=$('supervisor-panel').hidden;
-   $('pay-rate-form').hidden=profile.previewRates===false;
+   $('pay-rate-form').hidden=profile.previewRates===false||!canCompany('manage_payroll_settings');
+   $('classification-form').hidden=!canCompany('manage_payroll_settings');
    const [worksites,...activity]=await Promise.allSettled([
-    loadSites(),attendanceHistory(),notifications(),corrections(),
+    loadSites(),attendanceHistory(),notifications(),corrections(),loadCompany(),
     ...(me.role==='admin'?[employees()]:[]),...(me.canManageWorksites?[loadManagedSites()]:[]),
     ...(currentScreen==='timecard'?[loadTimecard()]:[])
    ]);
@@ -516,7 +518,7 @@ async function loadTimecard(){
  $('timecard-day-panel').hidden=!x.daily?.length;
  days.replaceChildren();
  if(x.daily?.length){
-  const workweekList=(x.weekly||[]).map(week=>'<li>Week of '+clean(dateTime(week.workweekFrom))+' · '+
+  const workweekList=(x.weekly||[]).map(week=>'<li>Week of '+clean(dateTime(week.workweekFrom,x.payPeriod.timeZone))+' · '+
    clean(hoursLabel(week.paidMinutes))+' in this pay period</li>').join('');
   days.innerHTML='<ul>'+workweekList+'</ul><ul>'+x.daily.map(day=>'<li>'+clean(day.date)+' · '+
    clean(hoursLabel(day.paidMinutes))+' worked · '+clean(hoursLabel(day.unpaidLunchMinutes))+' lunch'+
@@ -656,6 +658,7 @@ function showScreen(name){
  });
  if(name==='timecard'&&me&&!refreshing)loadTimecard().catch(e=>note(e.message,'error'));
  if(name==='recent'&&me)loadCorrectionShifts().catch(e=>note(e.message,'error'));
+ if(name==='settings'&&me)loadCompany().catch(e=>note(e.message,'error'));
  window.scrollTo({top:0,behavior:'instant'});
 }
 $('settings-toggle').addEventListener('click',()=>showScreen(currentScreen==='settings'?lastMainScreen:'settings'));
@@ -668,7 +671,7 @@ $('access-sign-out').addEventListener('click',()=>{
 document.querySelectorAll('[data-screen]').forEach(button=>button.addEventListener('click',()=>showScreen(button.dataset.screen)));
 
 const hoursLabel=minutes=>(minutes/60).toFixed(2)+' hr';
-const dateTime=value=>new Date(value).toLocaleString();
+const dateTime=(value,timeZone)=>new Date(value).toLocaleString(undefined,timeZone?{timeZone,timeZoneName:'short'}:undefined);
 let reportCursor=null;
 let reportVersion=0;
 let reportFilter='';
@@ -901,4 +904,114 @@ window.addEventListener('pagehide',lockOffline);
 window.addEventListener('online',()=>refreshAccount());
 window.addEventListener('offline',()=>{$('offline-sync').disabled=true;positionOfflineRequests()});
 
+let companyRevision=0,permissionEmployees=[],policyVersions=[],policyBaseId=null;
+const permissionNames={manage_company_settings:'Manage company settings',manage_payroll_settings:'Draft payroll policies',approve_payroll_policy:'Review payroll policies (approval locked)',manage_permissions:'Manage permissions'};
+const canCompany=permission=>me?.permissions?.includes(permission);
+function applyBranding(branding={}){
+ const name=branding.displayName||'Shift Start';
+ const color=/^#[a-f0-9]{6}$/i.test(branding.brandColor||'')?branding.brandColor:'#0d7573';
+ const linear=[1,3,5].map(i=>parseInt(color.slice(i,i+2),16)/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4);
+ const light=.2126*linear[0]+.7152*linear[1]+.0722*linear[2];
+ document.documentElement.style.setProperty('--company-color',color);
+ document.documentElement.style.setProperty('--company-foreground',light>.179?'#000000':'#ffffff');
+ $('company-brand-name').textContent=name;document.title=name+' · Time Clock';
+ const logo=$('company-logo');logo.hidden=!branding.logoUrl;logo.referrerPolicy='no-referrer';
+ if(branding.logoUrl)logo.src=branding.logoUrl;else logo.removeAttribute('src');
+ const support=$('company-support-link');const href=branding.supportUrl||(branding.supportEmail?'mailto:'+encodeURIComponent(branding.supportEmail):'');
+ support.hidden=!href;if(href)support.href=href;else support.removeAttribute('href');
+}
+function resetCompanyControls(){
+ companyRevision=0;permissionEmployees=[];policyVersions=[];policyBaseId=null;
+ for(const id of ['company-settings-panel','company-permissions-panel','payroll-policies-panel'])$(id).hidden=true;
+ for(const id of ['company-settings-status','company-permissions-status','payroll-policy-status','payroll-policy-history','payroll-policy-preview','company-permission-options','company-permission-employee'])$(id).replaceChildren();
+ $('payroll-policy-preview').hidden=true;applyBranding();
+}
+async function loadCompany(){
+ const account=me;
+ for(const id of ['company-settings-panel','company-permissions-panel','payroll-policies-panel'])$(id).hidden=true;
+ const result=await api('/company');if(me!==account)return;
+ me.permissions=result.permissions;me.owner=result.owner;applyBranding(result.branding);
+ $('company-settings-panel').hidden=!canCompany('manage_company_settings');
+ $('company-permissions-panel').hidden=!canCompany('manage_permissions');
+ $('payroll-policies-panel').hidden=!canCompany('manage_payroll_settings')&&!canCompany('approve_payroll_policy');
+ $('payroll-policy-form').hidden=!canCompany('manage_payroll_settings');
+}
+async function loadCompanySettings(){
+ const account=me;const {settings:s}=await api('/company/settings');if(me!==account)return;
+ companyRevision=s.revision;
+ for(const [id,value] of Object.entries({'company-display-name':s.display_name,'company-legal-name':s.legal_name,'company-color':s.brand_color,'company-logo-url':s.logo_url,'company-support-email':s.support_email,'company-support-url':s.support_url}))$(id).value=value;
+ $('company-settings-status').textContent='Revision '+s.revision;
+}
+$('company-settings-details').addEventListener('toggle',()=>{if($('company-settings-details').open&&me)loadCompanySettings().catch(e=>note(e.message,'error'))});
+$('company-settings-form').addEventListener('submit',async event=>{
+ event.preventDefault();const button=event.target.querySelector('button'),account=me;if(button.disabled)return;button.disabled=true;
+ const payload={displayName:$('company-display-name').value,legalName:$('company-legal-name').value,brandColor:$('company-color').value,logoUrl:$('company-logo-url').value,supportEmail:$('company-support-email').value,supportUrl:$('company-support-url').value,revision:companyRevision};
+ try{const {settings}=await api('/company/settings',{method:'PUT',body:JSON.stringify(payload)});if(me!==account)return;companyRevision=settings.revision;await loadCompany();$('company-settings-status').textContent='Company settings saved. Revision '+companyRevision;note('Company settings saved.','success')}
+ catch(error){if(me===account){$('company-settings-status').textContent=error.message==='SETTINGS_CHANGED_RELOAD'?'These settings changed elsewhere. Close and reopen Company settings to reload before saving.':error.message;note(error.message,'error')}}finally{button.disabled=false}
+});
+function showPermissionEmployee(){
+ const person=permissionEmployees.find(e=>e.id===$('company-permission-employee').value);
+ const fieldset=$('company-permission-options');fieldset.replaceChildren();
+ const legend=document.createElement('legend');legend.textContent='Permissions';fieldset.append(legend);
+ for(const [permission,label] of Object.entries(permissionNames)){
+  const item=document.createElement('label');item.className='check';
+  const input=document.createElement('input');input.type='checkbox';input.value=permission;input.checked=person?.permissions.includes(permission)||false;
+  input.disabled=Boolean(person?.owner)||(!me.owner&&(permission==='manage_permissions'||!canCompany(permission)));
+  item.append(input,document.createTextNode(label));fieldset.append(item);
+ }
+ $('company-permissions-save').disabled=!person||Boolean(person.owner)||!person.active;
+ $('company-permissions-status').textContent=person?.owner?'Owner permissions are fixed.':person&&!person.active?'Inactive employees cannot receive permissions.':'';
+}
+async function loadCompanyPermissions(){
+ const account=me;const {employees}=await api('/company/permissions');if(me!==account)return;permissionEmployees=employees;
+ fillOptions($('company-permission-employee'),employees,'display_name','Choose an employee');showPermissionEmployee();
+}
+$('company-permissions-details').addEventListener('toggle',()=>{if($('company-permissions-details').open&&me)loadCompanyPermissions().catch(e=>note(e.message,'error'))});
+$('company-permission-employee').addEventListener('change',showPermissionEmployee);
+$('company-permissions-form').addEventListener('submit',async event=>{
+ event.preventDefault();const button=$('company-permissions-save'),person=permissionEmployees.find(e=>e.id===$('company-permission-employee').value),account=me;
+ if(button.disabled||!person)return;button.disabled=true;
+ const permissions=[...$('company-permission-options').querySelectorAll('input:checked')].map(input=>input.value);
+ try{await api('/company/permissions',{method:'PUT',body:JSON.stringify({employeeId:person.id,permissions,revision:person.revision})});if(me!==account)return;await loadCompanyPermissions();$('company-permissions-status').textContent='Permissions saved.';note('Company permissions updated.','success')}
+ catch(error){if(me===account){$('company-permissions-status').textContent=error.message;note(error.message,'error')}}finally{if(me===account){const selected=permissionEmployees.find(e=>e.id===$('company-permission-employee').value);button.disabled=!selected||Boolean(selected.owner)||!selected.active}}
+});
+function populatePolicy(version){
+ const p=version.policy;policyBaseId=version.id;
+ const at=new Date();at.setMinutes(at.getMinutes()-at.getTimezoneOffset());
+ const values={'policy-name':'','policy-effective-at':at.toISOString().slice(0,16),'policy-timezone':p.timeZone,'policy-frequency':p.payFrequency||'BIWEEKLY','policy-period-anchor':p.periodAnchor,'policy-payday-anchor':p.paydayAnchor,'policy-weekday':p.workweekStartDay,'policy-hour':p.workweekStartHour,'policy-overtime-hours':(p.weeklyOvertimeMinutes??2400)/60,'policy-overtime-multiplier':p.overtimeMultiplier??1.5,'policy-warning-hours':(p.warningMinutes??2100)/60,'policy-bank-calendar':p.bankHolidayCalendar,'policy-payday-adjustment':p.paydayAdjustment,'policy-holidays':(p.unpaidHolidays||[]).join(', ')};
+ for(const [id,value] of Object.entries(values))$(id).value=value;
+}
+async function previewPolicy(version){
+ const account=me;
+ const x=await api('/company/payroll-policies/'+encodeURIComponent(version.id)+'/preview',{method:'POST',body:'{}'});if(me!==account)return;
+ const panel=$('payroll-policy-preview');panel.hidden=false;panel.replaceChildren();
+ for(const text of ['Preview: v'+version.version+' · '+version.name,'Unapproved example only — this policy has not been applied.',x.period.label+' · Scheduled payday: '+x.period.payday,'Example week: '+hoursLabel(x.example.workedMinutes)+' at $'+(x.example.hourlyCents/100).toFixed(2)+'/hr',hoursLabel(x.example.regularMinutes)+' regular · '+hoursLabel(x.example.overtimeMinutes)+' overtime · estimated gross $'+(x.example.estimatedGrossCents/100).toFixed(2),'Workweek boundaries ('+version.policy.timeZone+'): '+x.workweeks.map(w=>dateTime(w.workweekFrom,version.policy.timeZone)+' – '+dateTime(w.workweekTo,version.policy.timeZone)).join('; ')]){
+  const paragraph=document.createElement('p');paragraph.textContent=text;panel.append(paragraph);
+ }
+}
+async function loadPayrollPolicies(resetForm=true){
+ const account=me;const {versions}=await api('/company/payroll-policies');if(me!==account)return;policyVersions=versions;
+ const panel=$('payroll-policy-history');panel.replaceChildren();
+ for(const version of versions){
+  const row=document.createElement('div');row.className='policy-version';
+  const title=document.createElement('strong');title.textContent='v'+version.version+' · '+version.name+' · '+({BASELINE:'Example',DRAFT:'Draft',REVIEW:'Awaiting review'}[version.status]||version.status);
+  const detail=document.createElement('p');detail.className='hint';detail.textContent=version.status==='BASELINE'?'Unapproved example settings; no approved effective date.':'Proposed effective: '+dateTime(version.effectiveAt)+' · Unapproved';
+  const buttons=document.createElement('div');buttons.className='policy-actions';
+  const action=(label,handler)=>{const b=document.createElement('button');b.type='button';b.textContent=label;b.addEventListener('click',async()=>{b.disabled=true;try{await handler()}catch(e){if(me===account)note(e.message,'error')}finally{b.disabled=false}});buttons.append(b)};
+  action('Preview',()=>previewPolicy(version));
+  if(canCompany('manage_payroll_settings')){
+   action('Copy to new draft',()=>{populatePolicy(version);$('policy-name').focus()});
+   if(version.status==='DRAFT')action('Submit for review',async()=>{await api('/company/payroll-policies/'+encodeURIComponent(version.id)+'/submit',{method:'POST',body:'{}'});if(me!==account)return;await loadPayrollPolicies(false);$('payroll-policy-status').textContent='Submitted for review. Approval remains locked.'});
+  }
+  row.append(title,detail,buttons);panel.append(row);
+ }
+ if(resetForm&&versions.length)populatePolicy(versions[0]);
+}
+$('payroll-policies-details').addEventListener('toggle',()=>{if($('payroll-policies-details').open&&me)loadPayrollPolicies().catch(e=>note(e.message,'error'))});
+$('payroll-policy-form').addEventListener('submit',async event=>{
+ event.preventDefault();const button=event.target.querySelector('button'),account=me;if(button.disabled)return;button.disabled=true;
+ const policy={approved:false,timeZone:$('policy-timezone').value,payFrequency:$('policy-frequency').value,periodAnchor:$('policy-period-anchor').value,paydayAnchor:$('policy-payday-anchor').value,workweekStartDay:Number($('policy-weekday').value),workweekStartHour:Number($('policy-hour').value),weeklyOvertimeMinutes:Number($('policy-overtime-hours').value)*60,overtimeMultiplier:Number($('policy-overtime-multiplier').value),warningMinutes:Number($('policy-warning-hours').value)*60,bankHolidayCalendar:$('policy-bank-calendar').value,paydayAdjustment:$('policy-payday-adjustment').value,unpaidHolidays:$('policy-holidays').value.split(',').map(v=>v.trim()).filter(Boolean)};
+ try{const at=new Date($('policy-effective-at').value);if(!Number.isFinite(at.getTime()))throw Error('Choose a valid proposed effective date.');const {version}=await api('/company/payroll-policies',{method:'POST',body:JSON.stringify({name:$('policy-name').value,effectiveAt:at.toISOString(),basedOnId:policyBaseId,policy})});if(me!==account)return;await loadPayrollPolicies();$('payroll-policy-status').textContent='Saved v'+version.version+' as an unapproved draft. Existing timecards are unchanged.';await previewPolicy(version)}
+ catch(error){if(me===account){$('payroll-policy-status').textContent=error.message;note(error.message,'error')}}finally{button.disabled=false}
+});
 tick();setInterval(tick,1000);refreshAccount();

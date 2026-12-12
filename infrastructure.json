@@ -12,5 +12,7 @@
     "accessAudience": "43a58d188c7ed78b4f262c1b3eb7e369687e71abb4f598cc8a9dbe30ef475917"
   },
   "deploymentsEnabled": false,
-  "payrollApproved": false
+  "payrollApproved": false,
+  "payrollApprovalEnabled": false,
+  "liveAdpEnabled": false
 }

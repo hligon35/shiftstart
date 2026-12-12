@@ -36,18 +36,16 @@ test('competing punch submissions cannot both pass the same state check',async t
  assert.equal(result.error,'INVALID_PUNCH_SEQUENCE');
  assert.equal((await call(f,'worker','events')).events.length,1);
 });
-test('live provider failures preserve receipt and status checks never resubmit payroll',async t=>{
+test('live ADP synchronization stays disabled even with gateway credentials',async t=>{
  const f=fixture();t.after(f.close);
  Object.assign(f.env,{APP_ENV:'production',CLOCK_AUTH_MODE:'access',ADP_MODE:'gateway',ADP_GATEWAY_URL:'https://gateway.example.test/punch',ADP_GATEWAY_ALLOWED_HOST:'gateway.example.test',ADP_GATEWAY_TOKEN:'fictional-token'});
  f.sqlite.exec("UPDATE employees SET adp_worker_id='fictional-worker' WHERE id='worker'");
  const original=globalThis.fetch;t.after(()=>globalThis.fetch=original);
  let posts=0;globalThis.fetch=async()=>{posts++;throw Error('connection lost')};
  const payload={type:'IN',worksiteId:'site',requestId:crypto.randomUUID()};
- const first=await call(f,'worker','events','POST',payload);assert.equal(first.status,202);assert.equal(first.event.provider_state,'UNKNOWN');
- assert.equal((await call(f,'worker','events','POST',payload)).duplicate,true);assert.equal(posts,1);
- globalThis.fetch=async(url,options)=>{assert.equal(options.method,'GET');return Response.json({state:'CONFIRMED'})};
- assert.equal((await call(f,'worker','events/'+first.event.id+'/status','POST')).event.provider_state,'CONFIRMED');
- assert.equal((await call(f,'worker','events')).events.length,1);
+ const first=await call(f,'worker','events','POST',payload);assert.equal(first.status,503);assert.equal(first.error,'LIVE_ADP_SYNC_DISABLED');
+ await runAttendanceJobs(f.env,Date.now());assert.equal(posts,0);
+ assert.equal((await call(f,'worker','events')).events.length,0);
 });
 test('all six clock actions, invalid order, idempotency, timecard and notifications',async t=>{
  const f=fixture();t.after(f.close);

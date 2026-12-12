@@ -1,6 +1,6 @@
 import { deliverAttendanceEmail, noticeStatements } from './attendance-notices.js';
 import { reportEmployee } from './attendance-report.js';
-import { payPeriodAt } from '../../packages/shiftstart/payroll-calendar.js';
+import {payrollContext} from './payroll-policies.js';
 import { reconcilePendingAttendance } from './punch-provider.js';
 
 const PAGE_SIZE=10;
@@ -8,7 +8,7 @@ const DAY=86_400_000;
 
 async function attendanceSignals(env,time) {
  const db=env.DB,now=new Date(time).toISOString();
- const period=payPeriodAt(time);
+ const {period,policy}=await payrollContext(db,time);
  period.from=new Date(Math.min(Date.parse(period.from),time-2*DAY)).toISOString();
  const row=await db.prepare("SELECT cursor FROM attendance_job_state WHERE job='signals'").first();
  const {results=[]}=await db.prepare('SELECT id,display_name FROM employees WHERE active=1 AND id>? ORDER BY id LIMIT ?')
@@ -19,8 +19,8 @@ async function attendanceSignals(env,time) {
   const report=await reportEmployee(db,employee,period,now,true);
   const signals=[];
   const {workweek}=report;
-  if(workweek.alert35)signals.push(['week:'+workweek.from+':35','35 work hours reached']);
-  if(workweek.alert40)signals.push(['week:'+workweek.from+':40','40 work hours reached']);
+  if(workweek.alert35)signals.push(['week:'+workweek.from+':warning',policy.warningMinutes/60+' work hours reached']);
+  if(workweek.alert40)signals.push(['week:'+workweek.from+':overtime',policy.weeklyOvertimeMinutes/60+' work hours reached']);
   for(const shift of report.schedules){
    if(Date.parse(shift.end_at)<time-2*DAY)continue;
    if(shift.missed)signals.push(['shift:'+shift.id+':missed','Scheduled shift needs review']);

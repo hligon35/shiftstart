@@ -7,7 +7,7 @@ const root=resolve(import.meta.dirname,'..');
 const paths=[
  'worker.js','access.js','attendance.js','attendance-records.js','attendance-report.js',
  'attendance-jobs.js','attendance-notices.js','punch-provider.js','password-auth.js',
- 'resend.js','public/app.js','public/clock-entry.js','public/offline-worker.js',
+ 'resend.js','company.js','permissions.js','payroll-policies.js','release-policy.js','public/app.js','public/clock-entry.js','public/offline-worker.js',
  'public/offline-vault.js','public/password-login.js',
  '../../packages/shiftstart/payroll-calendar.js','../../packages/shiftstart/tenant-payroll.js',
  '../../packages/shiftstart/timecard.js','../../packages/shiftstart/policy.js',

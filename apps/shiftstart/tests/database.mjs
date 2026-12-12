@@ -23,6 +23,7 @@ export function fixture(){
   sqlite.prepare('INSERT INTO assignments(employee_id,worksite_id) SELECT ?,id FROM worksites').run(id);
  }
  sqlite.exec("INSERT INTO worksites(id,name,latitude,longitude,geofence_enabled) VALUES('site','Example worksite',0,0,0); INSERT INTO assignments SELECT id,'site' FROM employees; INSERT INTO supervisor_roles(employee_id,granted_by) VALUES('super','admin'); INSERT INTO supervisor_assignments VALUES('super','worker');");
+ sqlite.exec("INSERT INTO company_owners(employee_id) VALUES('admin')");
  const salt='1234567890abcdef1234567890abcdef';
  const password='Fictional-test-password';
  sqlite.prepare('INSERT INTO clock_password_accounts(username,employee_id,salt,password_hash,iterations) VALUES(?,?,?,?,?)').run('worker','worker',salt,pbkdf2Sync(password,Buffer.from(salt,'hex'),100000,32,'sha256').toString('hex'),100000);

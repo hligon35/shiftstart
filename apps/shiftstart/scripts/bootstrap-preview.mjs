@@ -17,6 +17,7 @@ const passwordHash=pbkdf2Sync(password,Buffer.from(salt,'hex'),100000,32,'sha256
 const quote=s=>"'"+String(s).replaceAll("'","''")+"'";
 const sql=[
 'INSERT INTO employees(id,identity_sub,display_name,role,active) VALUES('+[employeeId,'password:'+username,name,'admin',1].map(v=>typeof v==='number'?v:quote(v)).join(',')+');',
+'INSERT INTO company_owners(employee_id) VALUES('+quote(employeeId)+');',
 'INSERT INTO worksites(id,name,latitude,longitude,radius_feet,geofence_enabled,enabled) VALUES('+[quote(siteId),quote(site),latitude,longitude,500,0,1].join(',')+');',
 'INSERT INTO assignments(employee_id,worksite_id) VALUES('+[quote(employeeId),quote(siteId)].join(',')+');',
 'INSERT INTO clock_password_accounts(username,employee_id,salt,password_hash,iterations,active) VALUES('+[quote(username),quote(employeeId),quote(salt),quote(passwordHash),100000,1].join(',')+');',

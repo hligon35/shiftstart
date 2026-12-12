@@ -43,6 +43,7 @@
  <span id="connection" hidden></span>
 </section>
 <section id="app" hidden>
+<div id="company-brand" class="company-brand"><img id="company-logo" alt="" hidden><span id="company-brand-name">Shift Start</span><a id="company-support-link" target="_blank" rel="noopener noreferrer" hidden>Support</a></div>
 <section id="clock-screen" class="screen" aria-labelledby="screen-title"><div class="greeting"><p class="eyebrow" id="greeting-time">Good afternoon,</p><h2 id="greeting-name">User!</h2><span id="employee-name" hidden></span><span id="mode" hidden></span></div>
 <div class="card clock-card"><div class="worksite-label"><span class="hint">Assigned worksite</span><strong id="site">No worksite assigned</strong></div><div class="clock" id="clock"></div><div class="buttons"><button data-attendance="IN" class="primary"><span class="material-symbols-rounded" aria-hidden="true">login</span><span>Clock In</span></button><button data-attendance="OUT" class="primary danger"><span class="material-symbols-rounded" aria-hidden="true">logout</span><span>Clock Out</span></button><button data-attendance="LUNCH_START"><span class="material-symbols-rounded" aria-hidden="true">restaurant</span><span>Start Lunch</span></button><button data-attendance="LUNCH_END"><span class="material-symbols-rounded" aria-hidden="true">restaurant_menu</span><span>End Lunch</span></button><button data-attendance="PAID_BREAK_START"><span class="material-symbols-rounded" aria-hidden="true">coffee</span><span>Start Paid Break</span></button><button data-attendance="PAID_BREAK_END"><span class="material-symbols-rounded" aria-hidden="true">free_breakfast</span><span>End Paid Break</span></button></div></div>
 </section>
@@ -76,6 +77,56 @@
 </section>
 <section id="timecard-screen" class="screen" hidden><div class="screen-toolbar"><div><p class="eyebrow">CURRENT PAY PERIOD</p><h2 id="pay-period-label"></h2><p id="payday-label" class="hint"></p></div><button id="attendance-refresh" type="button" class="icon-button" title="Refresh attendance" aria-label="Refresh attendance"><span class="material-symbols-rounded" aria-hidden="true">refresh</span></button></div><section class="card timecard-card"><div id="timecard-summary" class="timecard-overview" aria-live="polite"></div><details class="settings-section" id="timecard-day-panel" hidden><summary>Daily and weekly totals</summary><div id="timecard-days"></div></details><div id="attendance-history" class="history"></div></section></section>
 <section id="settings-screen" class="screen" hidden><div class="card account-card"><div class="heading"><h2 class="icon-heading"><span class="material-symbols-rounded" aria-hidden="true">manage_accounts</span><span>Account preferences</span></h2><button id="settings-refresh" type="button" class="icon-button" title="Refresh account" aria-label="Refresh account"><span class="material-symbols-rounded" aria-hidden="true">refresh</span></button></div></div>
+<section class="card" id="company-settings-panel" hidden>
+ <details class="settings-section" id="company-settings-details"><summary>Company settings</summary><div class="settings-fields">
+  <p class="hint">Customize this company's appearance and support details.</p>
+  <form id="company-settings-form">
+   <label for="company-display-name">Company display name</label><input id="company-display-name" required maxlength="100">
+   <label for="company-legal-name">Legal name</label><input id="company-legal-name" maxlength="160">
+   <label for="company-color">Brand color (#RRGGBB)</label><input id="company-color" required pattern="#[a-fA-F0-9]{6}" maxlength="7">
+   <label for="company-logo-url">Logo URL (HTTPS, optional)</label><input id="company-logo-url" type="url" maxlength="500">
+   <label for="company-support-email">Support email</label><input id="company-support-email" type="email" maxlength="254">
+   <label for="company-support-url">Support URL (HTTPS, optional)</label><input id="company-support-url" type="url" maxlength="500">
+   <button class="primary" type="submit">Save company settings</button>
+  </form><p id="company-settings-status" class="hint" role="status"></p>
+ </div></details>
+</section>
+<section class="card" id="company-permissions-panel" hidden>
+ <details class="settings-section" id="company-permissions-details"><summary>Company permissions</summary><div class="settings-fields">
+  <p class="hint">Owners keep full access. Delegate only the permissions an employee needs.</p>
+  <form id="company-permissions-form">
+   <label for="company-permission-employee">Employee</label><select id="company-permission-employee" required></select>
+   <fieldset id="company-permission-options"><legend>Permissions</legend></fieldset>
+   <button class="primary" id="company-permissions-save" type="submit">Save permissions</button>
+  </form><p id="company-permissions-status" class="hint" role="status"></p>
+ </div></details>
+</section>
+<section class="card" id="payroll-policies-panel" hidden>
+ <details class="settings-section" id="payroll-policies-details"><summary>Payroll policies</summary><div class="settings-fields">
+  <p class="hint">Policies stay unapproved. Saving or previewing a draft does not change timecards, deploy the app, or enable ADP.</p>
+  <div id="payroll-policy-history" class="history"></div>
+  <form id="payroll-policy-form">
+   <h3>Create a new version</h3>
+   <label for="policy-name">Version name</label><input id="policy-name" required maxlength="120">
+   <label for="policy-effective-at">Proposed effective date and time (local)</label><input id="policy-effective-at" type="datetime-local" required>
+   <label for="policy-timezone">Payroll timezone (IANA)</label><input id="policy-timezone" required placeholder="America/Indianapolis">
+   <label for="policy-frequency">Pay frequency</label><select id="policy-frequency"><option value="BIWEEKLY">Every two weeks</option><option value="WEEKLY">Weekly</option></select>
+   <label for="policy-period-anchor">First day of an example pay period</label><input id="policy-period-anchor" type="date" required>
+   <label for="policy-payday-anchor">Corresponding scheduled payday</label><input id="policy-payday-anchor" type="date" required>
+   <label for="policy-weekday">Workweek starts</label><select id="policy-weekday"><option value="0">Sunday</option><option value="1">Monday</option><option value="2">Tuesday</option><option value="3">Wednesday</option><option value="4">Thursday</option><option value="5">Friday</option><option value="6">Saturday</option></select>
+   <label for="policy-hour">Workweek start hour (0–23)</label><input id="policy-hour" type="number" min="0" max="23" required>
+   <label for="policy-overtime-hours">Weekly overtime threshold (hours)</label><input id="policy-overtime-hours" type="number" min="1" max="168" step="1" required>
+   <label for="policy-overtime-multiplier">Overtime multiplier</label><input id="policy-overtime-multiplier" type="number" min="1" max="3" step="0.01" required>
+   <label for="policy-warning-hours">Weekly hours warning</label><input id="policy-warning-hours" type="number" min="0" max="168" step="1" required>
+   <label for="policy-bank-calendar">Bank holiday calendar</label><select id="policy-bank-calendar"><option value="NONE">None</option><option value="US_FEDERAL">US federal bank holidays</option></select>
+   <label for="policy-payday-adjustment">Payday adjustment</label><select id="policy-payday-adjustment"><option value="NONE">None</option><option value="PREVIOUS_BUSINESS_DAY">Previous business day</option></select>
+   <label for="policy-holidays">Unpaid holiday dates (comma separated YYYY-MM-DD)</label><input id="policy-holidays" maxlength="1099">
+   <button class="primary" type="submit">Save unapproved draft</button>
+  </form>
+  <p id="payroll-policy-status" class="hint" role="status"></p>
+  <div id="payroll-policy-preview" class="policy-preview" hidden aria-live="polite"></div>
+ </div></details>
+</section>
 <section class="card" id="attendance-report-panel" hidden>
   <details id="attendance-report" class="settings-section">
     <summary><span class="material-symbols-rounded" aria-hidden="true">assessment</span><span>Attendance report</span><span class="material-symbols-rounded" aria-hidden="true">expand_more</span></summary>

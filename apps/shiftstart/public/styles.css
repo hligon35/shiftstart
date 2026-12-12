@@ -213,3 +213,15 @@ button:not(.settings-toggle):not(.nav-item):has(>.material-symbols-rounded){disp
 #sample-login #demo-error{color:#991b1b}
 
 .account-status form{text-align:left}
+
+/* Company branding and configurable payroll policy drafts. */
+.company-brand{display:flex;align-items:center;gap:10px;font-size:13px;font-weight:750;overflow-wrap:anywhere;margin:8px 0 16px;color:#52677c}
+.company-brand img{width:36px;height:36px;object-fit:contain}
+.company-brand img[hidden]{display:none}
+button.primary:not(.danger){background:var(--company-color,#067b79);border-color:var(--company-color,#067b79);color:var(--company-foreground,#fff)}
+.policy-version{padding:14px 0;border-top:1px solid #e5eaf0;overflow-wrap:anywhere}
+.policy-actions{display:flex;gap:8px;flex-wrap:wrap}
+.policy-actions button{flex:1;min-width:110px}
+.policy-preview{padding:12px;margin-top:14px;border:1px solid #cbd5e1;border-radius:10px;background:#f7fafc;font-size:13px;line-height:1.5;overflow-wrap:anywhere}
+#company-permission-options{border:1px solid #cbd5e1;border-radius:10px;margin:14px 0;padding:12px}
+#payroll-policy-history{max-height:460px;overflow:auto}

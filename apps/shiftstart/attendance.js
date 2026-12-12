@@ -1,12 +1,13 @@
 import {validateEventType,totalize,estimateWeekly} from '../../packages/shiftstart/timecard.js';
-import {daysInRange,payPeriodAt,readHolidayDates,workweeksInRange} from '../../packages/shiftstart/payroll-calendar.js';
 import {verifyGeofence} from '../../packages/shiftstart/policy.js';
 import {checkPunchLocation,previewLocationBypass} from '../../packages/shiftstart/preview-policy.js';
 import {attendanceTimeline,attendanceTimelineFor,auditStatement} from './attendance-records.js';
 import {attendanceReport} from './attendance-report.js';
 import {noticeStatements} from './attendance-notices.js';
 import {attendanceGateway,reconcileAttendancePunch,recordProviderState,submitAttendancePunch} from './punch-provider.js';
-import {payrollPolicy} from '../../packages/shiftstart/tenant-payroll.js';
+import {payrollContext} from './payroll-policies.js';
+import {releaseLocks} from './release-policy.js';
+import {companyPermissions,hasPermission} from './permissions.js';
 const ok=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{'content-type':'application/json','cache-control':'no-store'}});
 const fail=(error,status=400)=>ok({error},status);
 const uuid=()=>crypto.randomUUID();
@@ -141,6 +142,7 @@ export async function attendanceRoute(request,env,actor,path){
  }
  if(path==='/api/attendance/events'&&method==='POST'){
   const live=env.ADP_MODE==='gateway';
+  if(live&&!releaseLocks.liveAdpEnabled)return fail('LIVE_ADP_SYNC_DISABLED',503);
   if(env.APP_ENV==='production'&&!live)return fail('LIVE_ATTENDANCE_NOT_CONFIGURED',503);
   let data;try{data=await read(request);validateEventType(data.type)}catch{return fail('INVALID_EVENT')}
   if(typeof data.worksiteId!=='string'||typeof data.requestId!=='string'||!/^[\w-]{16,80}$/.test(data.requestId))return fail('INVALID_EVENT');
@@ -219,17 +221,19 @@ export async function attendanceRoute(request,env,actor,path){
  if(path==='/api/attendance/timecard'&&method==='GET'){
   const url=new URL(request.url),target=url.searchParams.get('employeeId')||actor.id;
   if(target!==actor.id&&!await canReview(db,actor,target))return fail('FORBIDDEN',403);
-  let holidays;
-  try{holidays=readHolidayDates(env.PAYROLL_HOLIDAYS)}catch{return fail('PAYROLL_HOLIDAY_CONFIGURATION_INVALID',503)}
-  const current=payPeriodAt(Date.now(),holidays);
   const useCurrent=!url.searchParams.has('from')&&!url.searchParams.has('to');
+  let context;
+  try{context=await payrollContext(db,useCurrent?Date.now():Date.parse(url.searchParams.get('from')),
+   useCurrent?{}:{from:url.searchParams.get('from'),to:url.searchParams.get('to')})}catch{return fail('PAY_PERIOD_RANGE_REQUIRED')}
+  const {policy,calendar:policyCalendar,period:current,policyVersion}=context;
+  const {daysInRange,workweeksInRange}=policyCalendar;
   const from=useCurrent?current.from:url.searchParams.get('from');
   const to=useCurrent?current.to:url.searchParams.get('to');
   const fromMs=Date.parse(from),toMs=Date.parse(to),duration=toMs-fromMs;
   const DAY_MS=86400000;
   if(!iso(from)||!iso(to)||!Number.isFinite(duration)||
-     Math.abs(duration-14*DAY_MS)>3600000)return fail('FOURTEEN_DAY_RANGE_REQUIRED');
-  const period=useCurrent?current:payPeriodAt(fromMs,holidays);
+     Math.abs(duration-policyCalendar.periodDays*DAY_MS)>3600000)return fail('PAY_PERIOD_RANGE_REQUIRED');
+  const period=current;
   const calendar=Date.parse(period.from)===fromMs&&Date.parse(period.to)===toMs?period:null;
   const end=new Date(toMs).toISOString();
   const windows=workweeksInRange(fromMs,toMs);
@@ -250,19 +254,21 @@ export async function attendanceRoute(request,env,actor,path){
     workweekTo:new Date(window.workweekTo).toISOString(),priorPaidMinutes};
   });
   const weeklyEstimates=weekly.map(week=>estimateWeekly(week.paidMinutes,{
+   ...policy,
    classification:cls?.classification||'UNKNOWN',hourlyCents:rate?.hourly_cents??null,
    priorPaidMinutes:week.priorPaidMinutes
   }));
   const gross=weeklyEstimates.every(week=>week.estimatedGrossCents!==null)?weeklyEstimates.reduce((sum,week)=>sum+week.estimatedGrossCents,0):null;
-  return ok({from,to,payPeriod:calendar,totals,daily,weekly,estimates:{
+  return ok({from,to,payPeriod:calendar,policyVersion,totals,daily,weekly,estimates:{
     overtimeMinutes:weeklyEstimates.reduce((sum,week)=>sum+week.overtimeMinutes,0),
     regularMinutes:weeklyEstimates.reduce((sum,week)=>sum+week.regularMinutes,0),
     estimatedGrossCents:gross,classification:cls?.classification||'UNKNOWN',
     unofficial:true
-  },officialPayroll:false,workweekBoundaryUnverified:!payrollPolicy.approved});
+  },officialPayroll:false,workweekBoundaryUnverified:!policy.approved});
  }
  if(path==='/api/attendance/admin/classification'&&method==='POST'){
   if(role!=='admin')return fail('ADMIN_REQUIRED',403);
+  if(!hasPermission(await companyPermissions(db,actor),'manage_payroll_settings'))return fail('PERMISSION_REQUIRED',403);
   let data;try{data=await read(request)}catch{return fail('INVALID_REQUEST')}
   if(typeof data.employeeId!=='string'||!['EXEMPT','NONEXEMPT'].includes(data.classification)||!iso(data.effectiveAt))return fail('INVALID_CLASSIFICATION');
   await db.prepare('INSERT INTO employment_classifications(employee_id,effective_at,classification,changed_by) VALUES(?,?,?,?)').bind(data.employeeId,data.effectiveAt,data.classification,actor.id).run();
@@ -270,6 +276,7 @@ export async function attendanceRoute(request,env,actor,path){
  }
  if(path==='/api/attendance/admin/rate'&&method==='POST'){
   if(role!=='admin')return fail('ADMIN_REQUIRED',403);
+  if(!hasPermission(await companyPermissions(db,actor),'manage_payroll_settings'))return fail('PERMISSION_REQUIRED',403);
   if(!previewRates)return fail('PAY_RATES_SYNC_FROM_ADP',409);
   let data;try{data=await read(request)}catch{return fail('INVALID_REQUEST')}
   if(typeof data.employeeId!=='string'||!iso(data.effectiveAt)||!Number.isInteger(data.hourlyCents)||data.hourlyCents<0||data.hourlyCents>100000000)return fail('INVALID_RATE');

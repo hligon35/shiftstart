@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {totalize,estimateWeekly} from '../../../packages/shiftstart/timecard.js';
-import {payPeriodAt,daysInRange,workweeksInRange,readHolidayDates} from '../../../packages/shiftstart/payroll-calendar.js';
+import {createPayrollCalendar,payPeriodAt,daysInRange,workweeksInRange,readHolidayDates} from '../../../packages/shiftstart/payroll-calendar.js';
+import {payrollPolicy} from '../../../packages/shiftstart/tenant-payroll.js';
 import {verifyGeofence} from '../../../packages/shiftstart/policy.js';
 import {previewLocationBypass} from '../../../packages/shiftstart/preview-policy.js';
 import {emailSender} from '../resend.js';
@@ -41,9 +42,7 @@ test('email requires an explicitly configured sender on its verified domain',()=
  assert.equal(emailSender({RESEND_FROM_ADDRESS:'Clock <clock@example.test>',RESEND_VERIFIED_FROM_DOMAIN:'example.test'}),'Clock <clock@example.test>');
 });
 async function calendarFor(policy){
- const source=readFileSync(new URL('../../../packages/shiftstart/payroll-calendar.js',import.meta.url),'utf8')
-  .replace("import {payrollPolicy} from './tenant-payroll.js';",'const payrollPolicy='+JSON.stringify({periodAnchor:'2026-01-04',paydayAnchor:'2026-01-16',workweekStartDay:0,workweekStartHour:0,...policy})+';');
- return import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'));
+ return createPayrollCalendar({...payrollPolicy,...policy});
 }
 test('tenant calendars handle DST, positive fractional offsets and bank holidays independently of unpaid days',async()=>{
  const eastern=await calendarFor({timeZone:'America/New_York'});
