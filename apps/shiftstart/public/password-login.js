@@ -13,7 +13,7 @@ export async function openPasswordLogin({document=globalThis.document,window=glo
   try{
    const response=await fetch('/api/auth/login',{method:'POST',credentials:'same-origin',redirect:'error',cache:'no-store',signal:controller.signal,headers:{'content-type':'application/json'},body:JSON.stringify(data)});
    const result=await response.json();
-   if(!response.ok||!result.ok)throw Error(result.error==='LOGIN_RATE_LIMITED'?'Too many attempts. Wait 15 minutes and try again.':result.error==='INVALID_CREDENTIALS'?'Username or password is incorrect.':'Sign-in is unavailable. Check the database setup and retry.');
+   if(!response.ok||!result.ok)throw Error(result.error==='LOGIN_RATE_LIMITED'?'Too many attempts. Wait 15 minutes and try again.':result.error==='INVALID_CREDENTIALS'?'Username or password is incorrect.':'Sign-in is temporarily unavailable. Try again or contact your administrator.');
    window.shiftStartAuthMode='password';card.hidden=true;document.querySelector('header').hidden=false;resolve();
   }catch(error){document.getElementById('demo-error').textContent=error.name==='AbortError'?'Sign-in timed out. Retry.':error.message;button.disabled=false;password.focus()}
   finally{clearTimeout(timer);data.password=''}

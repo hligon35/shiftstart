@@ -10,6 +10,10 @@ On December 19, 2026, an explicitly authorized one-time manual preview release r
 
 ## Local verification
 
+The application uses employee-facing attendance labels, action-oriented sign-in and validation messages, and plain-language payroll status. Attendance saved without an ADP connection is labeled “Saved · payroll not connected”; estimated pay dates and draft policies remain clearly distinguished from approved payroll. The iOS wrapper shows connection and recovery controls without development banners or release diagnostics. The offline shell cache is versioned so updated wording replaces older cached screens after the next authorized web release.
+
+Acceptance testing still requires a company-approved worksite and employee assignments, active tester identities in the dedicated sign-in policy, and verification after signing in on the deployed origin. Local tests use fictional records only. Payroll approval, live ADP traffic, automatic deployment, and native distribution remain disabled. The earlier one-time release authorization does not cover additional deployments.
+
 Use Node.js 24 or later. Dependency lockfiles are committed for both applications.
 
 ```sh

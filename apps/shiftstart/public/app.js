@@ -13,6 +13,53 @@ let notificationRevision=0;
 let serverAlerts=[];
 let swipe=null;
 const clean=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const providerLabel=state=>({SIMULATED:'Saved · payroll not connected',CONFIRMED:'Confirmed',PENDING:'Awaiting confirmation',UNKNOWN:'Needs verification',FAILED:'Not confirmed'}[state]||'Needs review');
+const eventLabel=type=>PUNCH_ACTIONS[type]?.label||'Attendance update';
+const requestLabel=state=>({PENDING:'Awaiting review',APPROVED:'Approved',REJECTED:'Declined'}[state]||'Needs review');
+function userMessage(message){
+ const messages={
+  PERMISSION_REQUIRED:'You do not have permission to make this change. Contact your administrator.',
+  ADMIN_REQUIRED:'An administrator must make this change.',OWNER_REQUIRED:'The company owner must make this change.',
+  FORBIDDEN:'You do not have access to this information.',REVIEW_FORBIDDEN:'You can only review requests for your assigned employees.',
+  WORKSITE_NOT_ASSIGNED:'No worksite is assigned to your account. Contact your administrator.',
+  INVALID_WORKSITE:'Choose an available worksite.',INVALID_WORKSITE_ID:'Choose an available worksite.',
+  INVALID_COMPANY_SETTINGS:'Check the company name, color, email, and website addresses, then try again.',
+  INVALID_PERMISSION_ASSIGNMENT:'Choose an employee and valid permissions.',ACTIVE_EMPLOYEE_REQUIRED:'Activate the employee account before assigning permissions.',
+  OWNER_PERMISSIONS_FIXED:'Company owners keep full access. Their permissions cannot be changed here.',
+  CANNOT_DELEGATE_PERMISSION:'You can only assign permissions that you hold. Only an owner can add permission managers.',
+  PERMISSIONS_CHANGED_RELOAD:'These permissions changed elsewhere. Close and reopen Company permissions before saving.',
+  SETTINGS_CHANGED_RELOAD:'These settings changed elsewhere. Close and reopen Company settings before saving.',
+  INVALID_PAYROLL_POLICY:'Check the payroll dates, time zone, overtime rules, and holiday dates.',
+  INVALID_POLICY_VERSION:'Enter a policy name and a valid proposed effective date.',
+  POLICY_BOUNDARY_INVALID_FOR_DATE:'These payroll dates cannot be calculated. Check the time zone and pay period dates.',
+  INVALID_PREVIEW:'Check the hours, rate, and date used for this calculation.',INVALID_PREVIEW_DATE:'Choose a valid date for the calculation.',
+  POLICY_VERSION_NOT_FOUND:'This policy version is unavailable. Refresh the policy list.',
+  POLICY_NOT_DRAFT:'This policy has already been submitted. Refresh the policy list.',
+  PAYROLL_APPROVAL_LOCKED:'Payroll approval is currently unavailable. You can still save drafts and submit them for review.',
+  LIVE_ADP_SYNC_DISABLED:'The payroll connection is off. No information was sent to ADP.',
+  LIVE_ATTENDANCE_NOT_CONFIGURED:'Attendance recording is not available yet. Contact your administrator.',
+  ADP_NOT_CONFIGURED:'The payroll connection needs to be set up by your administrator.',
+  ADP_EMPLOYEE_NOT_LINKED:'Your employee account needs to be linked to payroll. Contact your administrator.',
+  PROVIDER_STATUS_UNAVAILABLE:'We could not confirm this attendance entry. Check its status before trying again.',
+  PAY_RATES_SYNC_FROM_ADP:'Hourly rates are managed through your payroll provider.',
+  INVALID_PUNCH_SEQUENCE:'Your attendance status changed. Refresh before choosing your next action.',
+  IDEMPOTENCY_CONFLICT:'This attendance request has already been recorded. Refresh to see its status.',
+  INVALID_EVENT:'Check the attendance entry and try again.',INVALID_REQUEST:'Enter a valid time and a reason of at least 10 characters.',
+  INVALID_REVIEW:'Enter a review decision and a reason of at least 5 characters.',ALREADY_REVIEWED:'This request has already been reviewed. Refresh the list.',
+  INVALID_SCHEDULE:'Choose an employee and an end time after the start time.',SCHEDULE_NOT_FOUND:'This scheduled shift is no longer available.',
+  INVALID_RATE:'Enter a valid hourly rate.',INVALID_CLASSIFICATION:'Choose a valid overtime classification.',
+  INVALID_EMPLOYEE:'Enter the employee’s name, email, role, and worksite.',
+  EMPLOYEE_ALREADY_EXISTS_OR_INVALID:'This employee may already exist. Check the roster and employee details.',
+  INVALID_ASSIGNMENT:'Choose a valid employee and supervisor.',INVALID_PREFERENCE:'This preference could not be saved. Refresh and try again.',
+  INVALID_NOTIFICATION:'This alert is no longer available. Refresh your alerts.',
+  NOT_FOUND:'This item is no longer available. Refresh and try again.',REPORT_NOT_FOUND:'The attendance report is not available.',
+  OFFLINE_OWNER_MISMATCH:'These saved requests belong to another account. Sign in with the account that saved them.',
+  PAY_PERIOD_RANGE_REQUIRED:'Choose a valid pay period.',
+  'Failed to fetch':'We could not connect. Check your internet connection and try again.',
+  'Invalid server response':'We could not load the response. Please try again.'
+ };
+ return messages[message]||(/^[A-Z][A-Z0-9_]+$/.test(message)?'We could not complete this request. Refresh and try again, or contact your administrator.':message);
+}
 function setUnread(unread){
  notificationToggle.toggleAttribute('data-unread',unread);
  notificationToggle.setAttribute('aria-label',unread?'Alerts, new messages':'Alerts');
@@ -34,6 +81,7 @@ function announceAlert(message){
  renderAlerts();
 }
 function note(message,type='info'){
+ message=userMessage(message);
  const title={info:'Update',success:'Success',error:'Error'}[type];
  localAlerts.unshift({id:'local:'+nextAlertId++,title,message,type,receivedAt:new Date()});
  if(localAlerts.length>30)localAlerts.pop();
@@ -196,7 +244,7 @@ async function punch(type){
   const {event:p}=await api('/attendance/events',{method:'POST',body:JSON.stringify({type,worksiteId:site.id,requestId,location})});
   if(!['PENDING','UNKNOWN'].includes(p.provider_state))rememberPunch(key,null);
   if(me!==account)return;
-  note(p.provider_state==='CONFIRMED'?'Punch confirmed by the connected provider.':p.provider_state==='SIMULATED'?'Attendance event saved in SIMULATION. Not sent to ADP.':'Punch status: '+p.provider_state+'. '+(p.provider_message||'Check status before retrying.'),p.provider_state==='UNKNOWN'?'error':'success');
+  note(p.provider_state==='CONFIRMED'?'Attendance confirmed.':p.provider_state==='SIMULATED'?'Attendance saved. Payroll connection is off.':'Attendance: '+providerLabel(p.provider_state)+'. Check its status before trying again.',p.provider_state==='UNKNOWN'?'error':'success');
   await attendanceHistory();
  }catch(e){
   if(e.status>=400&&e.status<500)rememberPunch(key,null);
@@ -256,14 +304,14 @@ function showAccountError(error){
  $('retry-account').hidden=false;
  $('connection').textContent=signIn?'Sign in required':unprovisioned?'Account inactive':'Connection unavailable';
  const message={
-  ACCESS_LOGIN_REQUIRED:'Your Cloudflare Access session needs to be renewed. Open sign-in to continue.',
-  ACCESS_TOKEN_NOT_FORWARDED:'Your secure sign-in has not reached Time Clock. Select Open sign-in. If you return here without a login prompt, ask your administrator to protect this exact website address and its API with Cloudflare Access.',
-  ACCESS_TOKEN_INVALID_OR_EXPIRED:'The Worker could not verify the Cloudflare Access session. Open sign-in. If this repeats, ask your administrator to check the Access issuer and application audience.',
-  SIGN_IN_REQUIRED:window.shiftStartAuthMode==='password'?'Your session has ended. Open sign-in to continue.':'Open sign-in to connect to the Cloudflare Access session.',
-  ACCESS_POLICY_DENIED:'Access denied this request. Ask your administrator to check the Cloudflare Access policy for the Time Clock API.',
-  ACCOUNT_NOT_PROVISIONED:'Cloudflare Access sign-in succeeded. Ask your administrator to activate the Time Clock employee record for this identity.',
-  ACCESS_CONFIGURATION_REQUIRED:'The Time Clock Worker needs its Cloudflare Access issuer and application audience configured.',
-  ACCESS_VERIFICATION_UNAVAILABLE:'The Worker could not reach the Cloudflare Access signing keys. Retry the connection.'
+  ACCESS_LOGIN_REQUIRED:'Your session has ended. Sign in again to continue.',
+  ACCESS_TOKEN_NOT_FORWARDED:'We could not complete your secure sign-in. Sign in again. If this continues, contact your administrator.',
+  ACCESS_TOKEN_INVALID_OR_EXPIRED:'Your sign-in could not be verified. Sign in again or contact your administrator.',
+  SIGN_IN_REQUIRED:window.shiftStartAuthMode==='password'?'Your session has ended. Open sign-in to continue.':'Sign in to continue to your account.',
+  ACCESS_POLICY_DENIED:'You do not have access to this account. Contact your administrator for help.',
+  ACCOUNT_NOT_PROVISIONED:'You’re signed in, but your employee account is not active yet. Ask your administrator to activate it.',
+  ACCESS_CONFIGURATION_REQUIRED:'Your company’s sign-in setup needs attention. Contact your administrator.',
+  ACCESS_VERIFICATION_UNAVAILABLE:'The sign-in service is temporarily unavailable. Please try again.'
  }[code]||'Time Clock could not refresh your account. Retry the connection.';
  $('account-heading').textContent=signIn?'Sign in to Time Clock':unprovisioned?'Your account needs activation':'Unable to connect';
  $('account-message').textContent=message;
@@ -298,8 +346,8 @@ async function refreshAccount(){
    if(offlineVault&&offlineVault.employee!==account.id)lockOffline();
    const profile=await api('/attendance/profile');
    testLocationBypass=Boolean(profile.previewLocationBypass);
-   setStatusAlert('preview','Preview test',testLocationBypass?
-    'Location restrictions are disabled. All events are simulated and cannot be used for payroll.':'');
+   setStatusAlert('preview','Location verification',testLocationBypass?
+    'Location verification is off for this account. Attendance is not sent to payroll.':'');
    $('supervisor-panel').hidden=!['admin','supervisor'].includes(profile.role);
    $('attendance-report-panel').hidden=$('supervisor-panel').hidden;
    $('pay-rate-form').hidden=profile.previewRates===false||!canCompany('manage_payroll_settings');
@@ -316,7 +364,8 @@ async function refreshAccount(){
    $('employee-name').textContent=me.name;
    $('greeting-name').textContent=(String(me.name||'').trim().split(/\s+/)[0]||'User')+'!';
    updateGreeting();
-   $('mode').textContent=me.mode==='gateway'?'Payroll integration':'Simulation only';
+   $('mode').textContent=me.mode==='gateway'?'Payroll connected':'Payroll not connected';
+   $('payroll-connection-status').textContent=me.mode==='gateway'?'':'Attendance is saved here. Payroll connection is off.';
    $('admin').hidden=me.role!=='admin';
    $('worksite-settings').hidden=!me.canManageWorksites;
    $('notifications-refresh').hidden=false;
@@ -383,8 +432,8 @@ async function attendanceHistory(){
  for(const event of events.slice(0,15)){
   const row=document.createElement('div');
   row.className='history-row';
-  row.innerHTML='<div><strong>'+clean(event.event_type.replaceAll('_',' '))+'</strong><small>'+
-   clean(new Date(event.occurred_at).toLocaleString())+'</small><small class="state">'+clean(event.provider_state)+'</small></div>';
+  row.innerHTML='<div><strong>'+clean(eventLabel(event.event_type))+'</strong><small>'+
+   clean(new Date(event.occurred_at).toLocaleString())+'</small><small class="state">'+clean(providerLabel(event.provider_state))+'</small></div>';
   if(['PENDING','UNKNOWN'].includes(event.provider_state)){
    const check=document.createElement('button');
    check.type='button';
@@ -396,7 +445,7 @@ async function attendanceHistory(){
      if(me!==account)return;
      const key=punchKey(account.id,event.worksite_id,event.event_type);
      if(!['PENDING','UNKNOWN'].includes(receipt.provider_state)&&knownPunchRequestId(key)===event.client_request_id)rememberPunch(key,null);
-     note(receipt.provider_message||receipt.provider_state);
+     note('Attendance: '+providerLabel(receipt.provider_state)+'.');
      await attendanceHistory();
     }catch(error){if(me===account)note(error.message,'error')}
     finally{check.disabled=false}
@@ -484,10 +533,10 @@ async function corrections(){
  const account=me;
  const {requests}=await api('/attendance/requests');const panel=$('correction-list');
  if(!account||me!==account)return;
- const my=$('my-corrections');if(my)my.innerHTML=requests.filter(x=>x.employee_id===me.id).length?requests.filter(x=>x.employee_id===me.id).map(x=>'<div class="history-row"><div><strong>'+clean(x.event_type)+'</strong><small>'+clean(new Date(x.requested_at).toLocaleString())+'</small></div><span class="state">'+clean(x.status)+'</span></div>').join(''):'<p class="hint">No requests submitted.</p>';
+ const my=$('my-corrections');if(my)my.innerHTML=requests.filter(x=>x.employee_id===me.id).length?requests.filter(x=>x.employee_id===me.id).map(x=>'<div class="history-row"><div><strong>'+clean(eventLabel(x.event_type))+'</strong><small>'+clean(new Date(x.requested_at).toLocaleString())+'</small></div><span class="state">'+clean(requestLabel(x.status))+'</span></div>').join(''):'<p class="hint">No requests submitted.</p>';
  if(!panel)return;
  const review=me.role==='admin'||!$('supervisor-panel').hidden;
- panel.innerHTML=requests.length?requests.map(x=>'<div class="history-row"><div><strong>'+clean(x.display_name)+' — '+clean(x.event_type)+'</strong><small>'+clean(new Date(x.requested_at).toLocaleString())+' · '+clean(x.status)+'</small><small>'+clean(x.reason)+'</small></div>'+(review&&x.status==='PENDING'?'<div><button data-review="'+clean(x.id)+'" data-decision="APPROVED">Approve</button><button data-review="'+clean(x.id)+'" data-decision="REJECTED">Reject</button></div>':'')+'</div>').join(''):'<p class="hint">No correction requests.</p>';
+ panel.innerHTML=requests.length?requests.map(x=>'<div class="history-row"><div><strong>'+clean(x.display_name)+' — '+clean(eventLabel(x.event_type))+'</strong><small>'+clean(new Date(x.requested_at).toLocaleString())+' · '+clean(requestLabel(x.status))+'</small><small>'+clean(x.reason)+'</small></div>'+(review&&x.status==='PENDING'?'<div><button data-review="'+clean(x.id)+'" data-decision="APPROVED">Approve</button><button data-review="'+clean(x.id)+'" data-decision="REJECTED">Reject</button></div>':'')+'</div>').join(''):'<p class="hint">No correction requests.</p>';
  panel.querySelectorAll('[data-review]').forEach(button=>button.addEventListener('click',async()=>{
   const reason=prompt('Required review reason (at least 5 characters):');if(reason===null)return;
   if(reason.trim().length<5)return note('Enter a review reason with at least 5 characters.','error');
@@ -502,7 +551,7 @@ async function loadTimecard(){
  const x=await api('/attendance/timecard');
  if(me!==account)return;
  $('pay-period-label').textContent=x.payPeriod.label;
- $('payday-label').textContent=(x.payPeriod.unofficial?'Example payday (policy not approved): ':'Scheduled payday: ')+x.payPeriod.payday;
+ $('payday-label').textContent=(x.payPeriod.unofficial?'Estimated payday: ':'Scheduled payday: ')+x.payPeriod.payday;
  const hours=x.totals.paidHours.toFixed(2);
  const lunch=(x.totals.unpaidLunchMinutes/60).toFixed(2);
  const overtime=(x.estimates.overtimeMinutes/60).toFixed(2);
@@ -546,7 +595,7 @@ $('correction-form').addEventListener('submit',async e=>{
  const key=JSON.stringify([account.id,payload]);
  if(correctionIntent?.key!==key)correctionIntent={key,requestId:crypto.randomUUID()};
  payload.requestId=correctionIntent.requestId;button.disabled=true;
- try{await api('/attendance/requests',{method:'POST',body:JSON.stringify(payload)});if(me!==account)return;correctionIntent=null;e.target.reset();note('Correction submitted for supervisor review. No ADP punch was created.','success');await corrections()}catch(err){if(me===account)note(err.message,'error')}finally{button.disabled=false}
+ try{await api('/attendance/requests',{method:'POST',body:JSON.stringify(payload)});if(me!==account)return;correctionIntent=null;e.target.reset();note('Your correction request was sent to your supervisor for review.','success');await corrections()}catch(err){if(me===account)note(err.message,'error')}finally{button.disabled=false}
 });
 $('schedule-form').addEventListener('submit',async e=>{
  e.preventDefault();const start=new Date($('schedule-start').value),end=new Date($('schedule-end').value);
@@ -564,7 +613,7 @@ async function employees(){
 $('employee-refresh').addEventListener('click',()=>employees().catch(e=>note(e.message,'error')));
 $('employee-form').addEventListener('submit',async e=>{
  e.preventDefault();const site=assignedSite;if(!site)return note('No worksite assigned.','error');
- try{const data=await api('/attendance/admin/employees',{method:'POST',body:JSON.stringify({name:$('employee-name-input').value,email:$('employee-email-input').value,role:$('employee-role-input').value,worksiteId:site.id})});e.target.reset();note('Employee staged INACTIVE ('+data.id+'). No invitation sent.','success');await employees()}catch(err){note(err.message,'error')}
+ try{const data=await api('/attendance/admin/employees',{method:'POST',body:JSON.stringify({name:$('employee-name-input').value,email:$('employee-email-input').value,role:$('employee-role-input').value,worksiteId:site.id})});e.target.reset();note('Employee added. Their account needs activation before they can sign in. No invitation has been sent.','success');await employees()}catch(err){note(err.message,'error')}
 });
 $('assignment-form').addEventListener('submit',async e=>{
  e.preventDefault();
@@ -576,7 +625,7 @@ $('classification-form').addEventListener('submit',async e=>{
 });
 $('pay-rate-form').addEventListener('submit',async e=>{
  e.preventDefault();const cents=Math.round(Number($('rate-hourly').value)*100);
- try{await api('/attendance/admin/rate',{method:'POST',body:JSON.stringify({employeeId:$('rate-employee').value,hourlyCents:cents,effectiveAt:new Date().toISOString()})});e.target.reset();note('Preview pay rate recorded with an effective date.','success')}catch(err){note(err.message,'error')}
+ try{await api('/attendance/admin/rate',{method:'POST',body:JSON.stringify({employeeId:$('rate-employee').value,hourlyCents:cents,effectiveAt:new Date().toISOString()})});e.target.reset();note('Hourly rate saved, effective now.','success')}catch(err){note(err.message,'error')}
 });
 
 function updateGreeting(){
@@ -693,7 +742,7 @@ async function loadAttendanceReport(employeeId,append=false){
   row.className='history-row report-row';
   const latest=employee.latest;
   row.innerHTML='<div><h3>'+clean(employee.name)+'</h3><small>'+
-   clean(latest?latest.status+' · '+dateTime(latest.at)+' · '+latest.providerState:'No recorded status')+
+   clean(latest?eventLabel(latest.status)+' · '+dateTime(latest.at)+' · '+providerLabel(latest.providerState):'No attendance recorded')+
    '</small><small>'+clean(hoursLabel(employee.paidMinutes)+' worked · '+hoursLabel(employee.plannedMinutes)+' scheduled')+
    '</small><small>'+clean(employee.missedShifts+' missed shifts · '+employee.pendingCorrections+' pending corrections · '+employee.geofenceExceptions+' GPS exceptions')+
    '</small><small>'+clean(hoursLabel(employee.workweek.paidMinutes)+' this workweek · '+hoursLabel(employee.workweek.overtimeMinutes)+' potential overtime')+'</small></div>';
@@ -710,8 +759,8 @@ async function loadAttendanceReport(employeeId,append=false){
      return dateTime(shift.start_at)+' – '+dateTime(shift.end_at)+' · '+hoursLabel(shift.workedMinutes)+' worked'+
       (shift.missed?' · Needs review':arrival);
     })],
-    ['Attendance events',employee.events.map(event=>dateTime(event.occurred_at)+' · '+event.event_type.replaceAll('_',' ')+' · '+event.provider_state)],
-    ['Corrections',employee.corrections.map(request=>dateTime(request.requested_at)+' · '+request.event_type.replaceAll('_',' ')+' · '+request.source+' · '+request.status)],
+    ['Attendance events',employee.events.map(event=>dateTime(event.occurred_at)+' · '+eventLabel(event.event_type)+' · '+providerLabel(event.provider_state))],
+    ['Corrections',employee.corrections.map(request=>dateTime(request.requested_at)+' · '+eventLabel(request.event_type)+' · '+requestLabel(request.status))],
     ['GPS exceptions',employee.exceptions.map(exception=>dateTime(exception.at.replace(' ','T')+'Z')+
      (exception.reason?' · '+exception.reason:'') )]
    ];
@@ -905,7 +954,7 @@ window.addEventListener('online',()=>refreshAccount());
 window.addEventListener('offline',()=>{$('offline-sync').disabled=true;positionOfflineRequests()});
 
 let companyRevision=0,permissionEmployees=[],policyVersions=[],policyBaseId=null;
-const permissionNames={manage_company_settings:'Manage company settings',manage_payroll_settings:'Draft payroll policies',approve_payroll_policy:'Review payroll policies (approval locked)',manage_permissions:'Manage permissions'};
+const permissionNames={manage_company_settings:'Manage company settings',manage_payroll_settings:'Draft payroll policies',approve_payroll_policy:'Review payroll policies',manage_permissions:'Manage permissions'};
 const canCompany=permission=>me?.permissions?.includes(permission);
 function applyBranding(branding={}){
  const name=branding.displayName||'Shift Start';
@@ -940,14 +989,14 @@ async function loadCompanySettings(){
  const account=me;const {settings:s}=await api('/company/settings');if(me!==account)return;
  companyRevision=s.revision;
  for(const [id,value] of Object.entries({'company-display-name':s.display_name,'company-legal-name':s.legal_name,'company-color':s.brand_color,'company-logo-url':s.logo_url,'company-support-email':s.support_email,'company-support-url':s.support_url}))$(id).value=value;
- $('company-settings-status').textContent='Revision '+s.revision;
+ $('company-settings-status').textContent='Company settings are up to date.';
 }
 $('company-settings-details').addEventListener('toggle',()=>{if($('company-settings-details').open&&me)loadCompanySettings().catch(e=>note(e.message,'error'))});
 $('company-settings-form').addEventListener('submit',async event=>{
  event.preventDefault();const button=event.target.querySelector('button'),account=me;if(button.disabled)return;button.disabled=true;
  const payload={displayName:$('company-display-name').value,legalName:$('company-legal-name').value,brandColor:$('company-color').value,logoUrl:$('company-logo-url').value,supportEmail:$('company-support-email').value,supportUrl:$('company-support-url').value,revision:companyRevision};
- try{const {settings}=await api('/company/settings',{method:'PUT',body:JSON.stringify(payload)});if(me!==account)return;companyRevision=settings.revision;await loadCompany();$('company-settings-status').textContent='Company settings saved. Revision '+companyRevision;note('Company settings saved.','success')}
- catch(error){if(me===account){$('company-settings-status').textContent=error.message==='SETTINGS_CHANGED_RELOAD'?'These settings changed elsewhere. Close and reopen Company settings to reload before saving.':error.message;note(error.message,'error')}}finally{button.disabled=false}
+ try{const {settings}=await api('/company/settings',{method:'PUT',body:JSON.stringify(payload)});if(me!==account)return;companyRevision=settings.revision;await loadCompany();$('company-settings-status').textContent='Company settings saved.';note('Company settings saved.','success')}
+ catch(error){if(me===account){$('company-settings-status').textContent=error.message==='SETTINGS_CHANGED_RELOAD'?'These settings changed elsewhere. Close and reopen Company settings to reload before saving.':userMessage(error.message);note(error.message,'error')}}finally{button.disabled=false}
 });
 function showPermissionEmployee(){
  const person=permissionEmployees.find(e=>e.id===$('company-permission-employee').value);
@@ -973,7 +1022,7 @@ $('company-permissions-form').addEventListener('submit',async event=>{
  if(button.disabled||!person)return;button.disabled=true;
  const permissions=[...$('company-permission-options').querySelectorAll('input:checked')].map(input=>input.value);
  try{await api('/company/permissions',{method:'PUT',body:JSON.stringify({employeeId:person.id,permissions,revision:person.revision})});if(me!==account)return;await loadCompanyPermissions();$('company-permissions-status').textContent='Permissions saved.';note('Company permissions updated.','success')}
- catch(error){if(me===account){$('company-permissions-status').textContent=error.message;note(error.message,'error')}}finally{if(me===account){const selected=permissionEmployees.find(e=>e.id===$('company-permission-employee').value);button.disabled=!selected||Boolean(selected.owner)||!selected.active}}
+ catch(error){if(me===account){$('company-permissions-status').textContent=userMessage(error.message);note(error.message,'error')}}finally{if(me===account){const selected=permissionEmployees.find(e=>e.id===$('company-permission-employee').value);button.disabled=!selected||Boolean(selected.owner)||!selected.active}}
 });
 function populatePolicy(version){
  const p=version.policy;policyBaseId=version.id;
@@ -985,7 +1034,7 @@ async function previewPolicy(version){
  const account=me;
  const x=await api('/company/payroll-policies/'+encodeURIComponent(version.id)+'/preview',{method:'POST',body:'{}'});if(me!==account)return;
  const panel=$('payroll-policy-preview');panel.hidden=false;panel.replaceChildren();
- for(const text of ['Preview: v'+version.version+' · '+version.name,'Unapproved example only — this policy has not been applied.',x.period.label+' · Scheduled payday: '+x.period.payday,'Example week: '+hoursLabel(x.example.workedMinutes)+' at $'+(x.example.hourlyCents/100).toFixed(2)+'/hr',hoursLabel(x.example.regularMinutes)+' regular · '+hoursLabel(x.example.overtimeMinutes)+' overtime · estimated gross $'+(x.example.estimatedGrossCents/100).toFixed(2),'Workweek boundaries ('+version.policy.timeZone+'): '+x.workweeks.map(w=>dateTime(w.workweekFrom,version.policy.timeZone)+' – '+dateTime(w.workweekTo,version.policy.timeZone)).join('; ')]){
+ for(const text of ['Calculation preview: v'+version.version+' · '+(version.status==='BASELINE'?'Current calculation settings':version.name),'This draft has not been applied. Calculations use sample hours and rates.',x.period.label+' · Scheduled payday: '+x.period.payday,'Example week: '+hoursLabel(x.example.workedMinutes)+' at $'+(x.example.hourlyCents/100).toFixed(2)+'/hr',hoursLabel(x.example.regularMinutes)+' regular · '+hoursLabel(x.example.overtimeMinutes)+' overtime · estimated gross $'+(x.example.estimatedGrossCents/100).toFixed(2),'Workweek boundaries ('+version.policy.timeZone+'): '+x.workweeks.map(w=>dateTime(w.workweekFrom,version.policy.timeZone)+' – '+dateTime(w.workweekTo,version.policy.timeZone)).join('; ')]){
   const paragraph=document.createElement('p');paragraph.textContent=text;panel.append(paragraph);
  }
 }
@@ -994,14 +1043,14 @@ async function loadPayrollPolicies(resetForm=true){
  const panel=$('payroll-policy-history');panel.replaceChildren();
  for(const version of versions){
   const row=document.createElement('div');row.className='policy-version';
-  const title=document.createElement('strong');title.textContent='v'+version.version+' · '+version.name+' · '+({BASELINE:'Example',DRAFT:'Draft',REVIEW:'Awaiting review'}[version.status]||version.status);
-  const detail=document.createElement('p');detail.className='hint';detail.textContent=version.status==='BASELINE'?'Unapproved example settings; no approved effective date.':'Proposed effective: '+dateTime(version.effectiveAt)+' · Unapproved';
+  const title=document.createElement('strong');title.textContent='v'+version.version+' · '+(version.status==='BASELINE'?'Current calculation settings':version.name)+' · '+({BASELINE:'Not approved',DRAFT:'Draft',REVIEW:'Awaiting review'}[version.status]||version.status);
+  const detail=document.createElement('p');detail.className='hint';detail.textContent=version.status==='BASELINE'?'Payroll settings need approval. No effective date has been approved.':'Proposed effective: '+dateTime(version.effectiveAt)+' · Unapproved';
   const buttons=document.createElement('div');buttons.className='policy-actions';
   const action=(label,handler)=>{const b=document.createElement('button');b.type='button';b.textContent=label;b.addEventListener('click',async()=>{b.disabled=true;try{await handler()}catch(e){if(me===account)note(e.message,'error')}finally{b.disabled=false}});buttons.append(b)};
   action('Preview',()=>previewPolicy(version));
   if(canCompany('manage_payroll_settings')){
    action('Copy to new draft',()=>{populatePolicy(version);$('policy-name').focus()});
-   if(version.status==='DRAFT')action('Submit for review',async()=>{await api('/company/payroll-policies/'+encodeURIComponent(version.id)+'/submit',{method:'POST',body:'{}'});if(me!==account)return;await loadPayrollPolicies(false);$('payroll-policy-status').textContent='Submitted for review. Approval remains locked.'});
+   if(version.status==='DRAFT')action('Submit for review',async()=>{await api('/company/payroll-policies/'+encodeURIComponent(version.id)+'/submit',{method:'POST',body:'{}'});if(me!==account)return;await loadPayrollPolicies(false);$('payroll-policy-status').textContent='Submitted for review. Payroll approval is currently unavailable.'});
   }
   row.append(title,detail,buttons);panel.append(row);
  }
@@ -1011,7 +1060,7 @@ $('payroll-policies-details').addEventListener('toggle',()=>{if($('payroll-polic
 $('payroll-policy-form').addEventListener('submit',async event=>{
  event.preventDefault();const button=event.target.querySelector('button'),account=me;if(button.disabled)return;button.disabled=true;
  const policy={approved:false,timeZone:$('policy-timezone').value,payFrequency:$('policy-frequency').value,periodAnchor:$('policy-period-anchor').value,paydayAnchor:$('policy-payday-anchor').value,workweekStartDay:Number($('policy-weekday').value),workweekStartHour:Number($('policy-hour').value),weeklyOvertimeMinutes:Number($('policy-overtime-hours').value)*60,overtimeMultiplier:Number($('policy-overtime-multiplier').value),warningMinutes:Number($('policy-warning-hours').value)*60,bankHolidayCalendar:$('policy-bank-calendar').value,paydayAdjustment:$('policy-payday-adjustment').value,unpaidHolidays:$('policy-holidays').value.split(',').map(v=>v.trim()).filter(Boolean)};
- try{const at=new Date($('policy-effective-at').value);if(!Number.isFinite(at.getTime()))throw Error('Choose a valid proposed effective date.');const {version}=await api('/company/payroll-policies',{method:'POST',body:JSON.stringify({name:$('policy-name').value,effectiveAt:at.toISOString(),basedOnId:policyBaseId,policy})});if(me!==account)return;await loadPayrollPolicies();$('payroll-policy-status').textContent='Saved v'+version.version+' as an unapproved draft. Existing timecards are unchanged.';await previewPolicy(version)}
- catch(error){if(me===account){$('payroll-policy-status').textContent=error.message;note(error.message,'error')}}finally{button.disabled=false}
+ try{const at=new Date($('policy-effective-at').value);if(!Number.isFinite(at.getTime()))throw Error('Choose a valid proposed effective date.');const {version}=await api('/company/payroll-policies',{method:'POST',body:JSON.stringify({name:$('policy-name').value,effectiveAt:at.toISOString(),basedOnId:policyBaseId,policy})});if(me!==account)return;await loadPayrollPolicies();$('payroll-policy-status').textContent='Saved v'+version.version+' as a draft. Your current timecard settings have not changed.';await previewPolicy(version)}
+ catch(error){if(me===account){$('payroll-policy-status').textContent=userMessage(error.message);note(error.message,'error')}}finally{button.disabled=false}
 });
 tick();setInterval(tick,1000);refreshAccount();

@@ -20,6 +20,7 @@ test('Clock, Timecard, Request, Settings and inbox work together against real ap
  window.eval(readFileSync(new URL('../public/app.js',import.meta.url),'utf8'));
  await waitFor(()=>$('app').hidden===false);
  assert.equal($('greeting-name').textContent,'worker!');
+ assert.match($('payroll-connection-status').textContent,/Payroll connection is off/);
  assert.equal($('admin').hidden,true);
  for(const type of ['IN','PAID_BREAK_START','PAID_BREAK_END','LUNCH_START','LUNCH_END','OUT']){
   const count=f.sqlite.prepare('SELECT count(*) n FROM attendance_events').get().n;
@@ -30,14 +31,18 @@ test('Clock, Timecard, Request, Settings and inbox work together against real ap
   await waitFor(()=>f.sqlite.prepare('SELECT count(*) n FROM attendance_events').get().n===count+1);
   await waitFor(()=>!document.querySelector('[data-attendance="IN"]').disabled);
  }
+ assert.match($('attendance-history').textContent,/Saved · payroll not connected/);
+ assert.doesNotMatch($('attendance-history').textContent,/SIMULATED|LUNCH_START|PAID_BREAK/);
+ assert.match($('notice').textContent,/Attendance saved/);
  document.querySelector('[data-screen="timecard"]').click();
  await waitFor(()=>$('timecard-summary').querySelectorAll('.metric').length===3);
+ assert.match($('payday-label').textContent,/Estimated payday/);
  assert.match($('pay-period-label').textContent,/2026/);
  document.querySelector('[data-screen="recent"]').click();
  $('correction-time').value=new Date(Date.now()-3600000).toISOString().slice(0,16);
  $('correction-reason').value='Example missed punch correction';
  $('correction-form').dispatchEvent(new window.Event('submit',{bubbles:true,cancelable:true}));
- await waitFor(()=>$('my-corrections').textContent.includes('PENDING'));
+ await waitFor(()=>$('my-corrections').textContent.includes('Awaiting review'));
  $('request-history-tab').click();assert.equal($('request-history-panel').hidden,false);
  $('settings-toggle').click();assert.equal($('screen-title').textContent,'Settings');
  $('email-preferences').open=true;
@@ -58,6 +63,29 @@ test('offline startup opens cached app instead of trapping employee at sign-in',
  await startClock({document:window.document,window,fetch:async()=>{throw Error('offline')},loadModule:async path=>{loaded.push(path)},timeoutMs:100});
  assert.deepEqual(loaded,['./app.js']);assert.equal(window.document.getElementById('sample-login').hidden,true);
  window.close();
+});
+
+test('request failures and expired sign-in provide clear next steps without exposing service internals',async t=>{
+ const f=fixture();t.after(f.close);
+ const login=await worker.fetch(new Request(origin+'/api/auth/login',{method:'POST',headers:{origin},body:JSON.stringify({username:'worker',password:f.password})}),f.env);
+ const cookie=login.headers.get('set-cookie').split(';')[0];
+ const dom=new JSDOM(html,{url:origin,runScripts:'outside-only'});t.after(()=>dom.window.close());
+ const {window}=dom,$=id=>window.document.getElementById(id);window.scrollTo=()=>{};
+ window.fetch=(path,options={})=>path==='/api/attendance/requests'&&options.method==='POST'?
+  Response.json({error:'INVALID_REQUEST'},{status:400}):worker.fetch(new Request(origin+path,{...options,headers:{...options.headers,origin,cookie}}),f.env);
+ window.eval(readFileSync(new URL('../public/app.js',import.meta.url),'utf8'));
+ await waitFor(()=>$('app').hidden===false);
+ $('correction-time').value=new Date().toISOString().slice(0,16);$('correction-reason').value='A missed attendance entry';
+ $('correction-form').dispatchEvent(new window.Event('submit',{bubbles:true,cancelable:true}));
+ await waitFor(()=>$('notice').textContent.includes('Enter a valid time'));
+ assert.doesNotMatch($('notice').textContent,/INVALID_REQUEST/);
+ assert.equal(f.sqlite.prepare('SELECT count(*) n FROM correction_requests').get().n,0);
+ window.fetch=async()=>Response.json({error:'ACCESS_TOKEN_INVALID_OR_EXPIRED'},{status:401});
+ $('settings-refresh').click();
+ await waitFor(()=>$('account-status').hidden===false&&$('app').hidden===true);
+ assert.match($('account-message').textContent,/Sign in again/);
+ assert.doesNotMatch($('account-message').textContent,/Cloudflare|Worker|issuer|audience/);
+ assert.equal($('sign-in').hidden,false);
 });
 test('company owners can brand the app, delegate settings permissions, and preview versioned drafts',async t=>{
  const f=fixture();t.after(f.close);f.sqlite.exec("INSERT INTO company_owners(employee_id) VALUES('worker')");
