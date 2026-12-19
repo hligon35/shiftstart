@@ -10,6 +10,8 @@ On December 19, 2026, an explicitly authorized one-time manual preview release r
 
 ## Local verification
 
+The user-facing refinements from commit `423bfa7` were subsequently released with separate explicit authorization as Worker version `f20bb67f-d032-4b85-b94b-d33cd65e7e92`. This manual web update retains the same independent database, Access authentication, private owner secret, simulation mode, and disabled release flags. Both the site and `/api/me` redirect unauthenticated requests to secure sign-in. Worksite configuration remains pending company-provided details; no worksite data was created for this release. This web release does not distribute a new native iOS bundle or authorize future deployments.
+
 The application uses employee-facing attendance labels, action-oriented sign-in and validation messages, and plain-language payroll status. Attendance saved without an ADP connection is labeled “Saved · payroll not connected”; estimated pay dates and draft policies remain clearly distinguished from approved payroll. The iOS wrapper shows connection and recovery controls without development banners or release diagnostics. The offline shell cache is versioned so updated wording replaces older cached screens after the next authorized web release.
 
 Acceptance testing still requires a company-approved worksite and employee assignments, active tester identities in the dedicated sign-in policy, and verification after signing in on the deployed origin. Local tests use fictional records only. Payroll approval, live ADP traffic, automatic deployment, and native distribution remain disabled. The earlier one-time release authorization does not cover additional deployments.
